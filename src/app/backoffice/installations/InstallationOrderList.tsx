@@ -1420,6 +1420,7 @@ function formatOpenIssueReason(issueCodes: string[]) {
     INSTALLER_CANDIDATE_NOT_FOUND: "기사 후보 없음",
     INSTALLER_CANDIDATE_EXHAUSTED: "기사 후보 소진",
     INSTALLER_NOT_ASSIGNED: "기사 미배정",
+    SHADOW_DISPATCH_MANUAL: "수동 배정 (시범)",
   };
   const labels = [...new Set(issueCodes.map((code) => issueLabels[code] ?? "운영 예외 확인"))];
   if (labels.length === 0) return "열린 예외 확인";
@@ -1435,6 +1436,8 @@ function getNextActionLabel(row: InstallationOrderListItem) {
 
   if (row.hasOpenIssue) {
     if (row.issueCodes.includes("INSTALLER_ASSIGNMENT_SMS_SEND_FAILED")) return "SMS 확인 후 기사 재배정";
+    // 시범 기간: 시스템 추천을 보고 직접 배정한다 (후보 다시 찾기는 바로 배정 요청을 보낸다)
+    if (row.issueCodes.includes("SHADOW_DISPATCH_MANUAL")) return "추천 확인 후 직접 배정";
     if (
       row.issueCodes.includes("CUSTOMER_INPUT_LINK_SMS_SEND_FAILED") ||
       row.issueCodes.includes("CUSTOMER_ASSIGNMENT_SMS_SEND_FAILED")

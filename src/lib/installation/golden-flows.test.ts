@@ -42,6 +42,12 @@ const { prismaMock } = vi.hoisted(() => ({
   },
 }));
 
+// 시범(그림자) 모드는 꺼진 상태로 — 이 흐름은 실제 자동 배정을 검증한다.
+vi.mock("@/lib/installation/installer/shadow-mode", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/installation/installer/shadow-mode")>()),
+  isDispatchShadowModeEnabled: async () => false,
+}));
+
 vi.mock("@/lib/prisma", () => ({
   prisma: prismaMock,
 }));

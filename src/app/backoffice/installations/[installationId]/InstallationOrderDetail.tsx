@@ -8,6 +8,7 @@ import { getErrorMessage } from "@/lib/error";
 import { formatDistanceKm } from "@/lib/installation/distance/geo";
 import type { InstallerDistance } from "@/lib/installation/distance/service";
 import { getOrderInstallerDistancesAction } from "../distance-actions";
+import { SHADOW_MISMATCH_REASONS } from "@/lib/installation/installer/shadow-mismatch-reasons";
 import {
   formatBackofficeDateTime,
   formatBackofficePhone,
@@ -127,6 +128,8 @@ export type InstallationOrderDetailItem = {
   }>;
   candidateRuns: Array<{
     id: string;
+    /** AUTO / ADMIN_RETRY / SHADOW(시범 기간 — 계산만 하고 배정 요청은 안 보냄) */
+    assignmentSource: string;
     reasonCode: string | null;
     createdAt: string;
     candidates: Array<{
@@ -225,7 +228,7 @@ type OperationalDecision = {
 
 type AdminDialogState =
   | { kind: "sendCustomerInputSms" }
-  | { kind: "manualAssignment"; installerId: string; manualReason: string }
+  | { kind: "manualAssignment"; installerId: string; manualReason: string; shadowMismatchReason: string }
   | { kind: "reassignInstaller"; installerId: string; reason: string }
   | { kind: "agentProxyAssignment" }
   | { kind: "switchToManual"; reason: string }
@@ -324,7 +327,7 @@ export default function InstallationOrderDetail({
   ];
 
   function manualAssign() {
-    openDialog({ kind: "manualAssignment", installerId: "", manualReason: "" });
+    openDialog({ kind: "manualAssignment", installerId: "", manualReason: "", shadowMismatchReason: "" });
   }
 
   function reassignInstaller() {
@@ -407,7 +410,12 @@ export default function InstallationOrderDetail({
         return;
       }
       const ok = await runAction("manualAssignment", () =>
-        createManualInstallationAssignmentAction(item.id, installerId, manualReason || undefined),
+        createManualInstallationAssignmentAction({
+          installationId: item.id,
+          installerId,
+          manualReason: manualReason || null,
+          shadowMismatchReason: dialog.shadowMismatchReason || null,
+        }),
       );
       if (ok) setDialog(null);
       return;
@@ -756,6 +764,7 @@ export default function InstallationOrderDetail({
               : item.manualAssignmentInstallers
           }
           agentInstaller={item.agentInstaller ?? null}
+          shadowSuggestion={getShadowSuggestion(candidateRuns)}
           reassigning={canReassignInstaller(item.status, item.currentInstallerId, item.partnerId)}
           pending={pending}
           onCancel={() => {
@@ -777,6 +786,7 @@ function AdminActionDialog({
   error,
   installerCandidates,
   agentInstaller,
+  shadowSuggestion,
   reassigning,
   pending,
   onCancel,
@@ -788,6 +798,8 @@ function AdminActionDialog({
   error: string | null;
   installerCandidates: InstallationOrderDetailItem["installerCandidates"];
   agentInstaller: { name: string; branch: string | null } | null;
+  /** 시범 기간에 시스템이 고른 기사. 시범 기록이 없는 주문이면 null. */
+  shadowSuggestion: ShadowSuggestion | null;
   /** 이미 기사가 있는 주문이면 대행 배정이 재배정이 된다(이전 기사에게 취소 알림). */
   reassigning: boolean;
   pending: boolean;
@@ -860,6 +872,16 @@ function AdminActionDialog({
               distanceLookup={distanceLookup}
               selectedInstallerId={dialog.installerId}
               onSelectInstaller={(installerId) => onChange({ ...dialog, installerId })}
+            />
+          ) : null}
+
+          {dialog.kind === "manualAssignment" && shadowSuggestion ? (
+            <ShadowSuggestionPanel
+              suggestion={shadowSuggestion}
+              selectedInstallerId={dialog.installerId}
+              mismatchReason={dialog.shadowMismatchReason}
+              disabled={pending}
+              onChangeMismatchReason={(shadowMismatchReason) => onChange({ ...dialog, shadowMismatchReason })}
             />
           ) : null}
 
@@ -1706,6 +1728,75 @@ function TimelineItem({
   );
 }
 
+type ShadowSuggestion =
+  | { kind: "INSTALLER"; installerId: string; installerName: string; installerBranch: string | null; decisionReason: string }
+  | { kind: "NONE"; reasonCode: string | null };
+
+/** 가장 최근 시범(SHADOW) 후보 기록에서 시스템이 고른 기사. */
+export function getShadowSuggestion(runs: InstallationOrderDetailItem["candidateRuns"]): ShadowSuggestion | null {
+  const run = runs.find((candidateRun) => candidateRun.assignmentSource === "SHADOW");
+  if (!run) return null;
+  const selected = run.candidates.find((candidate) => candidate.isAutoRequestCandidate);
+  if (!selected) return { kind: "NONE", reasonCode: run.reasonCode };
+  return {
+    kind: "INSTALLER",
+    installerId: selected.installerId,
+    installerName: selected.installerName,
+    installerBranch: selected.installerBranch,
+    decisionReason: selected.decisionReason,
+  };
+}
+
+function ShadowSuggestionPanel({
+  suggestion,
+  selectedInstallerId,
+  mismatchReason,
+  disabled,
+  onChangeMismatchReason,
+}: {
+  suggestion: ShadowSuggestion;
+  selectedInstallerId: string;
+  mismatchReason: string;
+  disabled: boolean;
+  onChangeMismatchReason: (value: string) => void;
+}) {
+  const mismatched =
+    suggestion.kind === "INSTALLER" && Boolean(selectedInstallerId) && selectedInstallerId !== suggestion.installerId;
+  return (
+    <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-900">
+      <div className="text-xs font-semibold text-amber-800">시스템 추천 (시범 기간)</div>
+      {suggestion.kind === "INSTALLER" ? (
+        <div className="mt-1">
+          <span className="font-semibold">{suggestion.installerName}</span>
+          {suggestion.installerBranch ? <span className="text-amber-800"> · {suggestion.installerBranch}</span> : null}
+          <div className="mt-0.5 text-xs text-amber-800">{suggestion.decisionReason}</div>
+        </div>
+      ) : (
+        <div className="mt-1 text-xs">자동 배정 대상 기사 없음 — {formatReasonCode(suggestion.reasonCode)}</div>
+      )}
+      {mismatched ? (
+        <label className="mt-3 block">
+          <span className="text-xs font-semibold text-amber-800">추천과 다른 기사를 고른 이유 (선택)</span>
+          <select
+            value={mismatchReason}
+            onChange={(event) => onChangeMismatchReason(event.target.value)}
+            disabled={disabled}
+            className="mt-1 w-full rounded-md border border-amber-300 bg-white px-3 py-2 text-sm text-zinc-950 outline-none focus:border-zinc-950 disabled:bg-zinc-100"
+          >
+            <option value="">선택 안 함</option>
+            {Object.entries(SHADOW_MISMATCH_REASONS).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <span className="mt-1 block text-xs text-amber-700">자세한 내용은 아래 「수동 지정 사유」에 적어 주세요.</span>
+        </label>
+      ) : null}
+    </div>
+  );
+}
+
 export function CandidateRunHistory({ runs }: { runs: InstallationOrderDetailItem["candidateRuns"] }) {
   const [visibleCount, setVisibleCount] = useState(CANDIDATE_RUN_HISTORY_PAGE_SIZE);
   const visibleRuns = runs.slice(0, visibleCount);
@@ -1726,7 +1817,12 @@ export function CandidateRunHistory({ runs }: { runs: InstallationOrderDetailIte
           >
             <time className="text-xs text-zinc-500">{formatDateTime(run.createdAt)}</time>
             <div className="min-w-0">
-              <div className="font-semibold text-zinc-950">기사 후보 찾기 {formatReasonCode(run.reasonCode)}</div>
+              <div className="font-semibold text-zinc-950">
+                기사 후보 찾기 {formatReasonCode(run.reasonCode)}
+                {run.assignmentSource === "SHADOW" ? (
+                  <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">시범 · 요청 안 보냄</span>
+                ) : null}
+              </div>
               <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-500">
                 {run.candidates.slice(0, 3).map((candidate) => (
                   <span key={candidate.installerId}>
@@ -2183,6 +2279,7 @@ export function formatOperationalMessage(value: string | null | undefined) {
     CUSTOMER_INPUT_SMS_QUEUE_FAILED: "고객 입력 문자 발송 요청 실패",
     DUPLICATE_INSTALLER_REQUEST: "이미 요청한 기사 중복 선정",
     INSTALLER_CANDIDATE_NOT_FOUND: "후보 기사 없음",
+    SHADOW_DISPATCH_MANUAL: "수동 배정 필요 (시범 기간)",
     INSTALLER_RESPONSE_TIMEOUT: "기사 응답 기한 만료",
     MISSING_INSTALL_DATE: "설치 희망일 없음",
     NO_CAPABILITY_MATCH: "설치 능력 조건에 맞는 기사 없음",

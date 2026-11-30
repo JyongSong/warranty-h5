@@ -170,6 +170,8 @@ async function transitionInstallationOrderStatusInTx(
             in: [
               "INSTALLER_CANDIDATE_NOT_FOUND",
               "INSTALLER_CANDIDATE_EXHAUSTED",
+              // 시범 기간 「수동 배정 필요」 — 관리자가 배정하면 닫는다 (shadow-mode.ts SHADOW_DISPATCH_ISSUE_TYPE)
+              "SHADOW_DISPATCH_MANUAL",
             ],
           },
           status: "OPEN",

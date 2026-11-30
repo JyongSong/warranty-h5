@@ -114,6 +114,7 @@ export async function renderInstallationOrderDetailPage({
   );
   const candidateRuns = order.candidateRuns.map((run: any) => ({
     id: run.id,
+    assignmentSource: run.assignmentSource,
     reasonCode: run.reasonCode,
     createdAt: run.createdAt.toISOString(),
     candidates: run.candidates.map((candidate: any) => ({

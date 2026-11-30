@@ -242,6 +242,7 @@ describe("transitionInstallationOrderStatus", () => {
           in: [
             "INSTALLER_CANDIDATE_NOT_FOUND",
             "INSTALLER_CANDIDATE_EXHAUSTED",
+            "SHADOW_DISPATCH_MANUAL",
           ],
         },
         status: "OPEN",

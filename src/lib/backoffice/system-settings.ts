@@ -10,6 +10,8 @@ export const SYSTEM_SETTING_KEYS = {
   installationSyncOrdersEnabled: "installation.syncOrders.enabled",
   surveyAutoSendEnabled: "survey.autoSend.enabled",
   installationDispatcherEnabled: "installation.dispatcher.enabled",
+  // 자동 배정 시범 기간 스위치. 켜면 cron 이 후보만 계산·기록하고 배정 요청은 보내지 않는다.
+  installationDispatcherShadowMode: "installation.dispatcher.shadowMode",
   installationDispatcherLockTtlMs: "installation.dispatcher.lockTtlMs",
   installationDispatcherLimitProcessInstallationOrders:
     "installation.dispatcher.limit.processInstallationOrders",
@@ -146,6 +148,13 @@ const SYSTEM_SETTING_SPECS = ([
   {
     key: SYSTEM_SETTING_KEYS.installationDispatcherEnabled,
     description: dispatcherConfig.enabled.description,
+    type: "boolean" as const,
+    defaultValue: "false",
+    validationHint: "true 또는 false",
+  },
+  {
+    key: SYSTEM_SETTING_KEYS.installationDispatcherShadowMode,
+    description: dispatcherConfig.shadowMode.description,
     type: "boolean" as const,
     defaultValue: "false",
     validationHint: "true 또는 false",

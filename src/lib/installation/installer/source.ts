@@ -42,7 +42,21 @@ export type DispatchCandidateInstaller = InstallationOrderInstaller & {
 type ListDispatchCandidateInstallersOptions = {
   requiredCapabilities?: string[];
   requiredAqaraAppCapability?: string;
+  /** 「이번 달」 기준 시각. 테스트용. */
+  now?: Date;
 };
+
+/**
+ * 「이번 달 배정 수」로 세는 배정 상태: 지금 맡고 있거나(응답 대기·문자 재시도) 수락·완료한 건.
+ * 거절·무응답·관리자 교체·취소로 끝난 요청은 일을 맡은 게 아니므로 세지 않는다.
+ * installer.monthly_dispatch_count 칸은 앱이 갱신하지 않아(가져오기 때 값 그대로) 쓰지 않는다.
+ */
+const MONTHLY_COUNTED_ASSIGNMENT_STATUSES = [
+  "WAITING_INSTALLER_RESPONSE",
+  "SYSTEM_SMS_RETRY_PENDING",
+  "INSTALLER_ACCEPTED",
+  "ADMIN_COMPLETED",
+] as const;
 
 const AQARA_APP_CAPABILITY_RANK: Record<string, number> = {
   NONE: 0,
@@ -101,15 +115,19 @@ export async function listDispatchCandidateInstallers(
   });
 
   const installerRows = installers as InstallerRow[];
-  const lastRequestedAtByInstallerId = await listLastRequestedAtByInstallerId(
-    installerRows.map((installer) => installer.id),
-    client,
-  );
+  const installerIds = installerRows.map((installer) => installer.id);
+  const [lastRequestedAtByInstallerId, monthlyCountByInstallerId] = await Promise.all([
+    listLastRequestedAtByInstallerId(installerIds, client),
+    listMonthlyAssignmentCountByInstallerId(installerIds, client, options.now ?? new Date()),
+  ]);
 
   return installerRows
     .map(toDispatchCandidateInstaller)
     .map((installer) => ({
       ...installer,
+      monthlyDispatchCount: monthlyCountByInstallerId
+        ? monthlyCountByInstallerId.get(installer.businessNumber) ?? 0
+        : installer.monthlyDispatchCount,
       lastRequestedAt:
         lastRequestedAtByInstallerId.get(installer.businessNumber) ??
         installer.lastRequestedAt ??
@@ -223,10 +241,11 @@ async function listLastRequestedAtByInstallerId(
     return new Map<string, Date>();
   }
 
+  // 출처(자동·관리자 직접·재실행)를 가리지 않는다. 시범 기간처럼 관리자가 직접 배정할 때도
+  // 「오래전에 요청받은 기사 먼저」 순서가 실제 요청 이력을 따라가야 한다.
   const rows = await client.installationInstallerAssignmentAttempt.findMany({
     where: {
       installerId: { in: installerIds },
-      assignmentSource: "AUTO",
     },
     orderBy: { createdAt: "desc" },
     distinct: ["installerId"],
@@ -239,4 +258,38 @@ async function listLastRequestedAtByInstallerId(
   return new Map(
     (rows as InstallerLastRequestRow[]).map((row) => [row.installerId, row.createdAt]),
   );
+}
+
+/** 이번 달(Asia/Seoul) 1일 0시를 UTC Date 로. */
+export function getKstMonthStart(now: Date) {
+  const kst = new Date(now.getTime() + 9 * 60 * 60 * 1000);
+  return new Date(Date.UTC(kst.getUTCFullYear(), kst.getUTCMonth(), 1) - 9 * 60 * 60 * 1000);
+}
+
+/** 배정 이력을 읽을 수 없는 클라이언트(일부 테스트)면 null — 그때는 installer 칸 값을 그대로 쓴다. */
+async function listMonthlyAssignmentCountByInstallerId(
+  installerIds: string[],
+  client: InstallerSourceClient,
+  now: Date,
+) {
+  if (!client.installationInstallerAssignmentAttempt) return null;
+  if (installerIds.length === 0) return new Map<string, number>();
+
+  const rows = (await client.installationInstallerAssignmentAttempt.findMany({
+    where: {
+      installerId: { in: installerIds },
+      status: { in: [...MONTHLY_COUNTED_ASSIGNMENT_STATUSES] },
+      createdAt: { gte: getKstMonthStart(now) },
+    },
+    select: { installerId: true, installationOrderId: true },
+  })) as Array<{ installerId: string; installationOrderId: string }>;
+
+  // 한 주문을 같은 기사에게 두 번 보낸 경우(재배정 등)는 한 건으로 센다.
+  const ordersByInstaller = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const orders = ordersByInstaller.get(row.installerId) ?? new Set<string>();
+    orders.add(row.installationOrderId);
+    ordersByInstaller.set(row.installerId, orders);
+  }
+  return new Map([...ordersByInstaller].map(([installerId, orders]) => [installerId, orders.size]));
 }
