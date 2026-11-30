@@ -102,6 +102,7 @@ describe("getInstallationDispatcherConfigRows", () => {
   it("formats effective dispatcher config for the read-only admin settings page", () => {
     const rows = getInstallationDispatcherConfigRows({
       enabled: true,
+      shadowMode: false,
       customerInputRequestMode: "manual",
       smsSendWindow: { start: "08:00", end: "20:00" },
       lockTtlMs: 180000,

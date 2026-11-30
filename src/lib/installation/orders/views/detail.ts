@@ -131,6 +131,7 @@ export async function getInstallationOrderStatusDetail(orderId: string) {
         orderBy: { createdAt: "desc" },
         select: {
           id: true,
+          assignmentSource: true,
           reasonCode: true,
           createdAt: true,
           candidates: {

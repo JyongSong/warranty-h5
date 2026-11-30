@@ -16,6 +16,7 @@ import {
   reassignInstallationOrderInstaller,
   switchInstallationOrderToManualRequired,
 } from "@/lib/installation/installer/manual-operations";
+import { normalizeShadowMismatchReason } from "@/lib/installation/installer/shadow-mode";
 import { InstallationIssueResolveError, resolveInstallationIssue } from "@/lib/installation/orders/issues/resolve";
 import {
   approveInstallerCompletion,
@@ -71,6 +72,8 @@ type ManualAssignmentInput = {
   installationId: string;
   installerId: string;
   manualReason?: string | null;
+  /** 시범 기간: 시스템 추천과 다른 기사를 고른 이유 (SHADOW_MISMATCH_REASONS 키) */
+  shadowMismatchReason?: string | null;
 };
 
 type InstallationReasonInput = {
@@ -149,6 +152,7 @@ export async function createManualInstallationAssignmentAction(
       installerId: normalizedInstallerId,
       adminId: auth.admin.id,
       manualReason: normalizedManualReason,
+      shadowMismatchReason: normalizeShadowMismatchReason(input.shadowMismatchReason),
       baseUrl: getSmsLinkBaseUrl(),
     });
     return normalizeAssignmentResult(result, {

@@ -12,6 +12,7 @@ import {
 } from "@/lib/installation/notifications/sms-content";
 import { getSmsLinkBaseUrl } from "@/lib/installation/notifications/sms-link-base-url";
 import { inferDispatchRequirementFromMemo } from "@/lib/installation/orders/source/source-items";
+import type { ShadowMismatchReason } from "@/lib/installation/installer/shadow-mode";
 import {
   INSTALLATION_ORDER_STATUSES,
   transitionInstallationOrderStatus,
@@ -38,6 +39,8 @@ type AdminOperationOptions = {
 type ManualAssignmentOptions = AdminOperationOptions & {
   installerId: string;
   manualReason?: string | null;
+  /** 시범 기간: 시스템 추천과 다른 기사를 고른 이유 (shadow-mode.ts SHADOW_MISMATCH_REASONS 키). 비교 기록용. */
+  shadowMismatchReason?: ShadowMismatchReason | null;
   baseUrl?: string;
   tokenFactory?: () => string;
   /**
@@ -189,6 +192,7 @@ async function createManualAssignmentAttempt(
     baseUrl,
     tokenFactory = createInstallerResponseToken,
     agentProxy = false,
+    shadowMismatchReason = null,
   }: ManualAssignmentOptions,
   mode: "ASSIGN" | "REASSIGN",
 ) {
@@ -317,6 +321,8 @@ async function createManualAssignmentAttempt(
       });
     }
 
+    const shadowComparison = await loadShadowComparison(tx as never, orderId, installerId, shadowMismatchReason);
+
     const existingCount = await tx.installationInstallerAssignmentAttempt.count({
       where: { installationOrderId: orderId },
     });
@@ -334,6 +340,7 @@ async function createManualAssignmentAttempt(
           createdByAdminId: adminId,
           manualReason: normalizedManualReason,
           regionMatched,
+          ...(shadowComparison ? { shadow: shadowComparison } : {}),
         },
         createdByAdminId: adminId,
         installerTokenHash: hashInstallerToken(token),
@@ -393,6 +400,7 @@ async function createManualAssignmentAttempt(
             installerId,
             manualReason: normalizedManualReason,
             regionMatched,
+            ...(shadowComparison ? { shadow: shadowComparison } : {}),
             ...(agentProxy ? { agentProxy: true } : {}),
             ...(isReassign
               ? {
@@ -432,6 +440,51 @@ function canReassignInstallerFromOrder(
       order.status === INSTALLATION_ORDER_STATUSES.WAITING_INSTALLER_RESPONSE) &&
     Boolean(order.currentInstallerId)
   );
+}
+
+/**
+ * 시범 기간 비교 기록: 이 주문의 가장 최근 SHADOW 후보 기록에서 시스템이 고른 기사와
+ * 관리자가 고른 기사를 나란히 남긴다. SHADOW 기록이 없는 주문(시범 기간 전 등)은 null.
+ * 같은 기사를 골랐으면 이유는 남기지 않는다.
+ */
+async function loadShadowComparison(
+  tx: {
+    installationInstallerCandidateRun?: {
+      findFirst: (args: unknown) => Promise<{
+        id: string;
+        reasonCode: string | null;
+        candidates: Array<{ installerId: string }>;
+      } | null>;
+    };
+  },
+  orderId: string,
+  installerId: string,
+  mismatchReason: ShadowMismatchReason | null,
+) {
+  if (!tx.installationInstallerCandidateRun) return null;
+  const run = await tx.installationInstallerCandidateRun.findFirst({
+    where: { installationOrderId: orderId, assignmentSource: "SHADOW" },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      reasonCode: true,
+      candidates: {
+        where: { isAutoRequestCandidate: true },
+        take: 1,
+        select: { installerId: true },
+      },
+    },
+  });
+  if (!run) return null;
+  const suggestedInstallerId = run.candidates[0]?.installerId ?? null;
+  const matched = suggestedInstallerId === installerId;
+  return {
+    candidateRunId: run.id,
+    suggestedInstallerId,
+    noSuggestionReason: suggestedInstallerId ? null : run.reasonCode,
+    matched,
+    mismatchReason: matched || !suggestedInstallerId ? null : mismatchReason,
+  };
 }
 
 function canCreateManualAssignmentFromOrder(

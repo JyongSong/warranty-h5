@@ -15,6 +15,7 @@ import {
   formatOperationalMessage,
   formatStatusEventActorMeta,
   CandidateRunHistory,
+  getShadowSuggestion,
   ManualAssignmentInstallerSelector,
   filterManualAssignmentInstallers,
   sortByCreatedAtDesc,
@@ -133,10 +134,49 @@ describe("InstallationOrderDetail", () => {
   });
 });
 
+describe("getShadowSuggestion", () => {
+  const candidate = {
+    installerId: "installer-1",
+    installerName: "강서기사",
+    installerBranch: "서울지점",
+    rank: 1,
+    isAutoRequestCandidate: true,
+    regionTier: "EXACT_DISTRICT",
+    monthlyDispatchCount: 0,
+    lastRequestedAt: null,
+    excludedReason: null,
+    decisionReason: "EXACT_DISTRICT / 3.2km / 월 0건",
+  };
+
+  it("uses the latest shadow run and ignores normal automatic runs", () => {
+    const suggestion = getShadowSuggestion([
+      { id: "auto", assignmentSource: "AUTO", reasonCode: null, createdAt: "2026-07-16T12:00:00.000Z", candidates: [{ ...candidate, installerId: "x" }] },
+      { id: "shadow", assignmentSource: "SHADOW", reasonCode: null, createdAt: "2026-07-16T11:00:00.000Z", candidates: [candidate] },
+    ]);
+    expect(suggestion).toEqual({
+      kind: "INSTALLER",
+      installerId: "installer-1",
+      installerName: "강서기사",
+      installerBranch: "서울지점",
+      decisionReason: "EXACT_DISTRICT / 3.2km / 월 0건",
+    });
+  });
+
+  it("reports no suggestion when the shadow run found nobody, and null without a shadow run", () => {
+    expect(
+      getShadowSuggestion([
+        { id: "shadow", assignmentSource: "SHADOW", reasonCode: "NO_REGION_MATCH", createdAt: "2026-07-16T11:00:00.000Z", candidates: [] },
+      ]),
+    ).toEqual({ kind: "NONE", reasonCode: "NO_REGION_MATCH" });
+    expect(getShadowSuggestion([])).toBeNull();
+  });
+});
+
 describe("CandidateRunHistory", () => {
   it("shows the latest ten candidate runs first and provides a load-more control", () => {
     const runs = Array.from({ length: 12 }, (_, index) => ({
       id: `run-${index + 1}`,
+      assignmentSource: "AUTO",
       reasonCode: null,
       createdAt: `2026-07-16T${String(12 - index).padStart(2, "0")}:00:00.000Z`,
       candidates: [],

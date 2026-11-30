@@ -50,6 +50,14 @@ const {
   getInstallerDistances: vi.fn(),
 }));
 
+const { isDispatchShadowModeEnabled } = vi.hoisted(() => ({
+  isDispatchShadowModeEnabled: vi.fn(async () => false),
+}));
+vi.mock("@/lib/installation/installer/shadow-mode", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/installation/installer/shadow-mode")>()),
+  isDispatchShadowModeEnabled,
+}));
+
 // 기본은 거리 조회 실패 → 기존 지역 규칙(REGION)으로 돈다. 거리 기준 테스트만 결과를 넣는다.
 vi.mock("@/lib/installation/distance/service", () => ({ getInstallerDistances }));
 
@@ -1029,6 +1037,122 @@ describe("dispatchReadyInstallationOrders", () => {
       }),
     });
     expect(createCandidateRun.mock.calls.at(-1)?.[0].data.reasonCode).toBeNull();
+  });
+
+  it("records the would-be installer and hands the order to an admin in shadow mode", async () => {
+    const now = new Date("2026-06-11T01:00:00.000Z");
+    getInstallerDistances.mockResolvedValueOnce({
+      status: "OK",
+      eligible: [
+        { installerId: "installer-wide", drivingMeters: 9_500, straightMeters: 8_000 },
+        { installerId: "installer-district", drivingMeters: 11_700, straightMeters: 10_000 },
+      ],
+    });
+    findManyOrders.mockResolvedValue([
+      {
+        id: "order-1",
+        source: { memo: "설치비 (K100) x1", addressEncrypted: null },
+        activeCustomerRequestId: "request-1",
+        customerRequests: [
+          {
+            id: "request-1",
+            installAddressEncrypted: "서울 강서구 화곡로63가길 71",
+            installDate: "2026-06-20",
+          },
+        ],
+      },
+    ]);
+    const baseInstaller = {
+      phone: "010-1111-2222",
+      branch: "서울지점",
+      region: "서울특별시",
+      coverage: null,
+      capabilities: ["DOORLOCK"],
+      aqaraAppCapability: "NONE",
+      monthlyDispatchCount: 0,
+      active: true,
+    };
+    findManyInstallers.mockResolvedValue([
+      { ...baseInstaller, id: "installer-wide", name: "광역기사", serviceAreas: [] },
+      { ...baseInstaller, id: "installer-district", name: "강서기사", serviceAreas: ["서울 강서구"] },
+    ]);
+    createCandidateRun.mockResolvedValue({ id: "candidate-run-1" });
+    createIssue.mockResolvedValue({ id: "issue-1" });
+    findUniqueOrder.mockResolvedValue({ id: "order-1", status: "READY_FOR_CANDIDATE_SELECTION" });
+    createStatusEvent.mockResolvedValue({ id: "event-1" });
+
+    const result = await dispatchReadyInstallationOrders({ now, shadowMode: true });
+
+    expect(result).toEqual({ dispatchedCount: 0, skippedCount: 0, failedCount: 0, simulatedCount: 1 });
+    // 배정 요청·알림은 만들지 않는다
+    expect(createAssignment).not.toHaveBeenCalled();
+    expect(upsertNotification).not.toHaveBeenCalled();
+    const run = createCandidateRun.mock.calls.at(-1)?.[0].data;
+    expect(run.assignmentSource).toBe("SHADOW");
+    expect(run.reasonCode).toBeNull();
+    expect(run.inputSnapshot).toMatchObject({
+      selectionMode: "DISTANCE",
+      excludedCount: 0,
+      candidateDistances: {
+        "installer-wide": { meters: 9_500, source: "DRIVING" },
+        "installer-district": { meters: 11_700, source: "DRIVING" },
+      },
+    });
+    expect(run.candidates.create[0]).toMatchObject({ installerId: "installer-wide", rank: 1, isAutoRequestCandidate: true });
+    expect(createIssue).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        type: "SHADOW_DISPATCH_MANUAL",
+        title: "수동 배정 필요 (시범 기간)",
+        description: "시스템 추천: 광역기사 · 9.5km",
+        metadata: expect.objectContaining({ suggestedInstallerId: "installer-wide" }),
+      }),
+      select: { id: true },
+    });
+    expect(createStatusEvent).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        eventType: "SHADOW_DISPATCH_SIMULATED",
+        metadata: expect.objectContaining({ suggestedInstallerId: "installer-wide", distanceMeters: 9_500 }),
+      }),
+    });
+  });
+
+  it("reads the shadow mode switch from system settings when the caller does not pass it", async () => {
+    isDispatchShadowModeEnabled.mockResolvedValueOnce(true);
+    findManyOrders.mockResolvedValue([
+      {
+        id: "order-1",
+        source: { memo: "설치비 (K100) x1", addressEncrypted: null },
+        activeCustomerRequestId: "request-1",
+        customerRequests: [
+          { id: "request-1", installAddressEncrypted: "서울 강서구 화곡로63가길 71", installDate: "2026-06-20" },
+        ],
+      },
+    ]);
+    findManyInstallers.mockResolvedValue([
+      {
+        id: "installer-district",
+        name: "강서기사",
+        phone: "010-1111-2222",
+        branch: "서울지점",
+        region: "서울특별시",
+        coverage: null,
+        serviceAreas: ["서울 강서구"],
+        capabilities: ["DOORLOCK"],
+        aqaraAppCapability: "NONE",
+        monthlyDispatchCount: 0,
+        active: true,
+      },
+    ]);
+    createCandidateRun.mockResolvedValue({ id: "candidate-run-1" });
+    createIssue.mockResolvedValue({ id: "issue-1" });
+    findUniqueOrder.mockResolvedValue({ id: "order-1", status: "READY_FOR_CANDIDATE_SELECTION" });
+    createStatusEvent.mockResolvedValue({ id: "event-1" });
+
+    const result = await dispatchReadyInstallationOrders({ orderId: "order-1", limit: 1 });
+
+    expect(isDispatchShadowModeEnabled).toHaveBeenCalled();
+    expect(result.simulatedCount).toBe(1);
+    expect(createAssignment).not.toHaveBeenCalled();
   });
 
   it("records an unparsable address candidate run when the install address is missing", async () => {

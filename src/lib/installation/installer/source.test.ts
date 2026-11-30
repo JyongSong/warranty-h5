@@ -26,14 +26,23 @@ describe("installation installer source", () => {
         active: true,
       },
     ]);
-    const findManyAssignments = vi.fn().mockResolvedValue([
-      {
-        installerId: "installer-1",
-        createdAt: new Date("2026-06-10T00:00:00.000Z"),
-      },
-    ]);
+    const findManyAssignments = vi.fn().mockImplementation(async (args: { where: { status?: unknown } }) =>
+      args.where.status
+        ? [
+            // 이번 달 배정: 같은 주문 두 번은 한 건, 다른 주문 하나 더 → 2건
+            { installerId: "installer-1", installationOrderId: "order-a" },
+            { installerId: "installer-1", installationOrderId: "order-a" },
+            { installerId: "installer-1", installationOrderId: "order-b" },
+          ]
+        : [
+            {
+              installerId: "installer-1",
+              createdAt: new Date("2026-06-10T00:00:00.000Z"),
+            },
+          ],
+    );
 
-    const result = await listDispatchCandidateInstallers({}, {
+    const result = await listDispatchCandidateInstallers({ now: new Date("2026-06-15T03:00:00.000Z") }, {
       installer: { findMany },
       installationInstallerAssignmentAttempt: { findMany: findManyAssignments },
     });
@@ -65,7 +74,8 @@ describe("installation installer source", () => {
         impossibleRegion: "",
         capabilities: ["DOORLOCK"],
         aqaraAppCapability: "DOORLOCK_AND_APP",
-        monthlyDispatchCount: 3,
+        // installer 칸(3)이 아니라 이번 달 실제 배정 이력으로 센다
+        monthlyDispatchCount: 2,
         lastRequestedAt: new Date("2026-06-10T00:00:00.000Z"),
         active: true,
       }),
@@ -73,7 +83,15 @@ describe("installation installer source", () => {
     expect(findManyAssignments).toHaveBeenCalledWith({
       where: {
         installerId: { in: ["installer-1"] },
-        assignmentSource: "AUTO",
+        status: { in: ["WAITING_INSTALLER_RESPONSE", "SYSTEM_SMS_RETRY_PENDING", "INSTALLER_ACCEPTED", "ADMIN_COMPLETED"] },
+        // 2026-06-01 00:00 KST
+        createdAt: { gte: new Date("2026-05-31T15:00:00.000Z") },
+      },
+      select: { installerId: true, installationOrderId: true },
+    });
+    expect(findManyAssignments).toHaveBeenCalledWith({
+      where: {
+        installerId: { in: ["installer-1"] },
       },
       orderBy: { createdAt: "desc" },
       distinct: ["installerId"],

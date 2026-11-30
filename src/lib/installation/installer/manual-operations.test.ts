@@ -328,6 +328,71 @@ describe("installation manual operations", () => {
     });
   });
 
+  it("records the shadow suggestion and the admin's mismatch reason on a manual assignment", async () => {
+    const now = new Date("2026-06-11T06:00:00.000Z");
+    const findFirstCandidateRun = vi.fn().mockResolvedValue({
+      id: "shadow-run-1",
+      reasonCode: null,
+      candidates: [{ installerId: "installer-1" }],
+    });
+    transaction.mockImplementation(async (callback) =>
+      callback({ ...createTx(), installationInstallerCandidateRun: { findFirst: findFirstCandidateRun } }),
+    );
+    findUniqueOrder.mockResolvedValue({
+      id: "order-1",
+      status: "READY_FOR_CANDIDATE_SELECTION",
+      hasOpenIssue: true,
+      source: { memo: "설치비 (K100) x1" },
+      activeCustomerRequestId: "request-1",
+      activeAssignmentId: null,
+      customerRequests: [{ id: "request-1", installAddressEncrypted: "서울 강남구 테헤란로 1" }],
+    });
+    findUniqueInstaller.mockResolvedValue({
+      id: "installer-2",
+      name: "서울강남기사",
+      branch: "서울강남지점",
+      phone: "010-2222-3333",
+      active: true,
+      capabilities: ["DOORLOCK"],
+      aqaraAppCapability: "NONE",
+      region: "서울",
+      coverage: null,
+      serviceAreas: ["서울 강남구"],
+    });
+    countAssignments.mockResolvedValue(0);
+    createAssignment.mockResolvedValue({ id: "assignment-1" });
+    upsertNotification.mockResolvedValue({ id: "notification-1" });
+    updateOrder.mockResolvedValue({ id: "order-1", status: "WAITING_INSTALLER_RESPONSE" });
+    createStatusEvent.mockResolvedValue({ id: "event-1" });
+
+    await createManualInstallerAssignment("order-1", {
+      installerId: "installer-2",
+      adminId: "admin-1",
+      shadowMismatchReason: "DISTANCE",
+      now,
+      baseUrl: "https://example.com",
+      tokenFactory: () => "manual-token",
+    });
+
+    expect(findFirstCandidateRun).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { installationOrderId: "order-1", assignmentSource: "SHADOW" } }),
+    );
+    const shadow = {
+      candidateRunId: "shadow-run-1",
+      suggestedInstallerId: "installer-1",
+      noSuggestionReason: null,
+      matched: false,
+      mismatchReason: "DISTANCE",
+    };
+    expect(createAssignment.mock.calls[0][0].data.selectionSnapshot.shadow).toEqual(shadow);
+    expect(createStatusEvent).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        eventType: "MANUAL_ASSIGNMENT_CREATED",
+        metadata: expect.objectContaining({ shadow }),
+      }),
+    });
+  });
+
   it("rejects manual direct assignment from a customer SMS required order even with an open issue", async () => {
     const now = new Date("2026-06-11T06:00:00.000Z");
     findUniqueOrder.mockResolvedValue({

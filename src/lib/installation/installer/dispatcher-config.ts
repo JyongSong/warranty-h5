@@ -13,6 +13,7 @@ export type InstallationDispatcherLimits = Record<DispatcherLimitName, number>;
 
 export type InstallationDispatcherConfig = {
   enabled: boolean;
+  shadowMode: boolean;
   customerInputRequestMode: "auto" | "manual";
   smsSendWindow: {
     start: string;
@@ -34,6 +35,7 @@ const limitEntries = Object.entries(dispatcherConfig.limits) as Array<
 
 export const INSTALLATION_DISPATCHER_CONFIG_KEYS = [
   dispatcherConfig.enabled.key,
+  dispatcherConfig.shadowMode.key,
   dispatcherConfig.lockTtlMs.key,
   dispatcherConfig.customerInputRequestMode.key,
   dispatcherConfig.smsSendWindow.start.key,
@@ -57,6 +59,7 @@ export async function loadInstallationDispatcherConfig(): Promise<InstallationDi
 
   return {
     enabled: values.get(dispatcherConfig.enabled.key) === "true",
+    shadowMode: values.get(dispatcherConfig.shadowMode.key) === "true",
     customerInputRequestMode: readCustomerInputRequestMode(
       values.get(dispatcherConfig.customerInputRequestMode.key),
     ),
@@ -119,6 +122,7 @@ export function getInstallationDispatcherConfigRows(
 
 export function getInstallationDispatcherConfigDescription(key: string) {
   if (key === dispatcherConfig.enabled.key) return dispatcherConfig.enabled.description;
+  if (key === dispatcherConfig.shadowMode.key) return dispatcherConfig.shadowMode.description;
   if (key === dispatcherConfig.lockTtlMs.key) return dispatcherConfig.lockTtlMs.description;
   if (key === dispatcherConfig.customerInputRequestMode.key) {
     return dispatcherConfig.customerInputRequestMode.description;

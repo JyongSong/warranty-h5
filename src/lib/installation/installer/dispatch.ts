@@ -23,6 +23,10 @@ import { getSmsLinkBaseUrl } from "@/lib/installation/notifications/sms-link-bas
 import { shouldRouteToPartner } from "@/lib/installation/partner/routing";
 import { rankInstallersByDistance } from "@/lib/installation/installer/distance-ranking";
 import {
+  SHADOW_DISPATCH_ISSUE_TYPE,
+  isDispatchShadowModeEnabled,
+} from "@/lib/installation/installer/shadow-mode";
+import {
   decryptNullablePii,
   encryptNullablePii,
   hmacPii,
@@ -36,6 +40,8 @@ type DispatchReadyInstallationOrdersOptions = {
   orderId?: string;
   baseUrl?: string;
   tokenFactory?: () => string;
+  /** 시범(그림자) 모드. 비우면 시스템 설정 installation.dispatcher.shadowMode 를 읽는다. */
+  shadowMode?: boolean;
 };
 
 type AdminRetryInstallationOrderOptions = {
@@ -109,7 +115,7 @@ type AssignmentCreationOptions = {
 
 type CandidateRunInput = {
   customerRequestId: string | null;
-  assignmentSource: "AUTO" | "ADMIN_RETRY";
+  assignmentSource: "AUTO" | "ADMIN_RETRY" | "SHADOW";
   reasonCode: string | null;
   requiredCapabilities: string[];
   requiredAqaraAppCapability: string;
@@ -117,12 +123,18 @@ type CandidateRunInput = {
   installDate: string | null;
   candidates: Array<DispatchCandidateInstaller & { distanceMeters?: number; distanceSource?: "DRIVING" | "STRAIGHT" }>;
   selectedInstallerId?: string | null;
+  /** DISTANCE = 거리 기준, REGION = 거리 조회 실패로 지역 기준 */
+  selectionMode?: "DISTANCE" | "REGION";
+  /** 거리 기준에서 지역은 맞지만 20km 밖이거나 좌표가 없어 빠진 기사 수 */
+  excludedCount?: number;
 };
 
 export type DispatchReadyInstallationOrdersResult = {
   dispatchedCount: number;
   skippedCount: number;
   failedCount: number;
+  /** 시범 모드에서 후보만 기록하고 관리자에게 넘긴 건수 */
+  simulatedCount?: number;
 };
 
 export async function dispatchReadyInstallationOrders({
@@ -132,6 +144,7 @@ export async function dispatchReadyInstallationOrders({
   orderId,
   baseUrl,
   tokenFactory = createInstallerResponseToken,
+  shadowMode,
 }: DispatchReadyInstallationOrdersOptions = {}): Promise<DispatchReadyInstallationOrdersResult> {
   const dispatchWindowEnd = toKstDateString(addDays(now, dispatchWindowDays));
   const orders = await prisma.installationOrder.findMany({
@@ -193,6 +206,10 @@ export async function dispatchReadyInstallationOrders({
   let dispatchedCount = 0;
   let skippedCount = 0;
   let failedCount = 0;
+  let simulatedCount = 0;
+  // 시범 모드: 후보 계산·기록은 그대로 하고 배정 요청만 보내지 않는다. 기록 출처는 SHADOW.
+  const shadow = orders.length > 0 ? (shadowMode ?? (await isDispatchShadowModeEnabled())) : false;
+  const runSource = shadow ? "SHADOW" : "AUTO";
   for (const order of orders as ReadyOrder[]) {
     // 협력사(PL) 대상 건은 assignReadyOrdersToPartner 가 먼저 가져간다. 그 단계가
     // 실패했거나 협력사가 꺼져 있어도 자사 도어락 기사에게 보내지 않는다.
@@ -207,7 +224,7 @@ export async function dispatchReadyInstallationOrders({
       const productRequirement = getDispatchRequirement(order);
       await markNoCandidateFound(order.id, customerRequest?.id ?? null, "설치 주소가 없어 후보를 선정할 수 없습니다.", now, {
         customerRequestId: customerRequest?.id ?? null,
-        assignmentSource: "AUTO",
+        assignmentSource: runSource,
         reasonCode: "UNPARSABLE_INSTALL_ADDRESS",
         requiredCapabilities: productRequirement.requiredCapabilities,
         requiredAqaraAppCapability: productRequirement.requiredAqaraAppCapability,
@@ -226,7 +243,7 @@ export async function dispatchReadyInstallationOrders({
     if (!productRequirement.itemCode) {
       await markUnmappedProductRequirement(order.id, customerRequest.id, now, {
         customerRequestId: customerRequest.id,
-        assignmentSource: "AUTO",
+        assignmentSource: runSource,
         reasonCode: "ORDER_PRODUCT_REQUIREMENT_UNMAPPED",
         requiredCapabilities: [],
         requiredAqaraAppCapability: productRequirement.requiredAqaraAppCapability,
@@ -258,7 +275,7 @@ export async function dispatchReadyInstallationOrders({
         now,
         {
           customerRequestId: customerRequest.id,
-          assignmentSource: "AUTO",
+          assignmentSource: runSource,
           reasonCode:
             selection.excludedCount > 0
               ? "NO_CANDIDATE_WITHIN_DISTANCE"
@@ -270,6 +287,8 @@ export async function dispatchReadyInstallationOrders({
           installAddress,
           installDate: customerRequest.installDate,
           candidates: [],
+          selectionMode: selection.mode,
+          excludedCount: selection.excludedCount,
         },
       );
       skippedCount += 1;
@@ -291,7 +310,7 @@ export async function dispatchReadyInstallationOrders({
         now,
         {
           customerRequestId: customerRequest.id,
-          assignmentSource: "AUTO",
+          assignmentSource: runSource,
           reasonCode: onlyRegionMatch
             ? "ONLY_REGION_MATCH"
             : installers.length === 0
@@ -302,9 +321,29 @@ export async function dispatchReadyInstallationOrders({
           installAddress,
           installDate: customerRequest.installDate,
           candidates,
+          selectionMode: selection.mode,
+          excludedCount: selection.excludedCount,
         },
       );
       skippedCount += 1;
+      continue;
+    }
+
+    if (shadow) {
+      await markShadowDispatch(order.id, customerRequest.id, candidate, now, {
+        customerRequestId: customerRequest.id,
+        assignmentSource: "SHADOW",
+        reasonCode: null,
+        requiredCapabilities,
+        requiredAqaraAppCapability,
+        installAddress,
+        installDate: customerRequest.installDate,
+        candidates,
+        selectedInstallerId: candidate.businessNumber,
+        selectionMode: selection.mode,
+        excludedCount: selection.excludedCount,
+      });
+      simulatedCount += 1;
       continue;
     }
 
@@ -317,7 +356,7 @@ export async function dispatchReadyInstallationOrders({
       actorType: "SYSTEM",
       candidateRun: {
         customerRequestId: customerRequest.id,
-        assignmentSource: "AUTO",
+        assignmentSource: runSource,
         reasonCode: null,
         requiredCapabilities,
         requiredAqaraAppCapability,
@@ -325,6 +364,8 @@ export async function dispatchReadyInstallationOrders({
         installDate: customerRequest.installDate,
         candidates,
         selectedInstallerId: candidate.businessNumber,
+        selectionMode: selection.mode,
+        excludedCount: selection.excludedCount,
       },
       smsContext: {
         addressMain,
@@ -353,7 +394,7 @@ export async function dispatchReadyInstallationOrders({
     }
   }
 
-  return { dispatchedCount, skippedCount, failedCount };
+  return { dispatchedCount, skippedCount, failedCount, ...(shadow ? { simulatedCount } : {}) };
 }
 
 export async function retryInstallationOrderAssignmentByAdmin(
@@ -705,6 +746,70 @@ async function markAdminRetryNoCandidateFound(
     activeAttempt: null,
     reasonCode: "INSTALLER_CANDIDATE_NOT_FOUND",
   } satisfies AssignmentDispatchResult;
+}
+
+/**
+ * 시범 모드: 자동 배정이라면 보냈을 기사를 기록하고, 배정 요청 없이 관리자에게 넘긴다.
+ * 예외를 열어 두므로(hasOpenIssue) 다음 cron 이 같은 주문을 다시 계산하지 않는다.
+ * 관리자가 배정하면 상태 전환 때 이 예외가 자동으로 닫힌다(status.ts).
+ */
+async function markShadowDispatch(
+  orderId: string,
+  customerRequestId: string,
+  candidate: DispatchCandidate,
+  now: Date,
+  candidateRun: CandidateRunInput,
+) {
+  const distanceText =
+    typeof candidate.distanceMeters === "number"
+      ? `${(candidate.distanceMeters / 1000).toFixed(1)}km${candidate.distanceSource === "STRAIGHT" ? "(직선)" : ""}`
+      : null;
+  const suggestionText = [candidate.personName ?? candidate.branchName, distanceText].filter(Boolean).join(" · ");
+  await prisma.$transaction(async (tx) => {
+    const order = await tx.installationOrder.findUnique({
+      where: { id: orderId },
+      select: { status: true },
+    });
+    const currentStatus = order?.status ?? INSTALLATION_ORDER_STATUSES.READY_FOR_CANDIDATE_SELECTION;
+
+    await recordCandidateRun(tx as never, orderId, now, candidateRun);
+
+    const issue = await createInstallationIssue(
+      {
+        installationOrderId: orderId,
+        type: SHADOW_DISPATCH_ISSUE_TYPE,
+        title: "수동 배정 필요 (시범 기간)",
+        description: `시스템 추천: ${suggestionText}`,
+        metadata: {
+          customerRequestId,
+          suggestedInstallerId: candidate.businessNumber,
+          selectionMode: candidateRun.selectionMode ?? null,
+        },
+        now,
+      },
+      tx as never,
+    );
+
+    await tx.installationOrderStatusEvent.create({
+      data: {
+        installationOrderId: orderId,
+        fromStatus: currentStatus,
+        toStatus: currentStatus,
+        eventType: "SHADOW_DISPATCH_SIMULATED",
+        actorType: "SYSTEM",
+        actorId: null,
+        reason: `시범 기간이라 배정 요청을 보내지 않았습니다. 시스템 추천: ${suggestionText}`,
+        metadata: {
+          customerRequestId,
+          issueId: issue.id,
+          suggestedInstallerId: candidate.businessNumber,
+          distanceMeters: candidate.distanceMeters ?? null,
+          matchTier: candidate.matchTier,
+        },
+        createdAt: now,
+      },
+    });
+  });
 }
 
 async function markNoCandidateFound(
@@ -1085,12 +1190,12 @@ async function recordCandidateRun(
   now: Date,
   run: CandidateRunInput,
 ) {
-  if (run.assignmentSource === "AUTO" && run.reasonCode) {
+  if ((run.assignmentSource === "AUTO" || run.assignmentSource === "SHADOW") && run.reasonCode) {
     const existingRun = await tx.installationInstallerCandidateRun.findFirst({
       where: {
         installationOrderId: orderId,
         customerRequestId: run.customerRequestId,
-        assignmentSource: "AUTO",
+        assignmentSource: run.assignmentSource,
         reasonCode: run.reasonCode,
       },
       select: { id: true },
@@ -1109,6 +1214,20 @@ async function recordCandidateRun(
         requiredAqaraAppCapability: run.requiredAqaraAppCapability,
         installAddress: run.installAddress,
         installDate: run.installDate,
+        ...(run.selectionMode ? { selectionMode: run.selectionMode } : {}),
+        ...(typeof run.excludedCount === "number" ? { excludedCount: run.excludedCount } : {}),
+        ...(run.candidates.some((candidate) => typeof candidate.distanceMeters === "number")
+          ? {
+              candidateDistances: Object.fromEntries(
+                run.candidates
+                  .filter((candidate) => typeof candidate.distanceMeters === "number")
+                  .map((candidate) => [
+                    candidate.businessNumber,
+                    { meters: candidate.distanceMeters, source: candidate.distanceSource ?? null },
+                  ]),
+              ),
+            }
+          : {}),
       },
       createdAt: now,
       candidates: {
