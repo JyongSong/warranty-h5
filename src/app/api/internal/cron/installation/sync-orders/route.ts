@@ -44,6 +44,9 @@ export async function GET(request: Request) {
       job: "installation/sync-orders",
       fetchedCount: result.fetchedCount,
       savedCount: result.savedCount,
+      lookbackFetchedCount: result.lookbackFetchedCount,
+      lookbackSavedCount: result.lookbackSavedCount,
+      lookbackSkippedCount: result.lookbackSkippedCount,
     });
   } catch (error) {
     console.error("[cron/installation/sync-orders]", error);

@@ -156,6 +156,9 @@ describe("GET /api/internal/cron/installation/sync-orders", () => {
     syncInstallationOrdersFromErpMock.mockResolvedValue({
       fetchedCount: 2,
       savedCount: 1,
+      lookbackFetchedCount: 3,
+      lookbackSavedCount: 1,
+      lookbackSkippedCount: 2,
     });
 
     const response = await GET(
@@ -172,6 +175,9 @@ describe("GET /api/internal/cron/installation/sync-orders", () => {
       job: "installation/sync-orders",
       fetchedCount: 2,
       savedCount: 1,
+      lookbackFetchedCount: 3,
+      lookbackSavedCount: 1,
+      lookbackSkippedCount: 2,
     });
     expect(cronJobStatusUpdateMock).toHaveBeenLastCalledWith({
       where: { key: "installation.syncOrders" },
