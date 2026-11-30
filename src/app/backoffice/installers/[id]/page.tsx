@@ -1,4 +1,4 @@
-import { canEditBackoffice } from "@/lib/login/backofficeRoles";
+import { canEditBackoffice, canManageBackofficeSettings } from "@/lib/login/backofficeRoles";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireAdminPage } from "@/lib/adminAuth";
@@ -48,7 +48,12 @@ export default async function BackofficeInstallerDetailPage({
           </Link>
         }
       />
-      <SettlementInfoPanel installerId={id} info={settlementInfo} canManage={canEditBackoffice(admin.level)} />
+      <SettlementInfoPanel
+        installerId={id}
+        info={settlementInfo}
+        canManage={canEditBackoffice(admin.level)}
+        canProxyEdit={canManageBackofficeSettings(admin.level)}
+      />
       <PopbillLinkPanel installerId={id} />
       <InstallerForm item={item} canManage={canEditBackoffice(admin.level)} />
     </div>

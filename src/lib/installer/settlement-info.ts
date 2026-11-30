@@ -131,7 +131,12 @@ function tryDecrypt(value: string): string | null {
 export async function getSettlementInfo(installerId: string): Promise<SettlementInfoView | null> {
   const row = await prisma.installerSettlementInfo.findUnique({ where: { installerId } });
   if (!row) return null;
-  const [license, bankbook] = await getCompletionPhotoSignedUrls([row.businessLicensePhotoPath, row.bankbookPhotoPath]);
+  // 본사 대리 입력은 사진 없이 저장될 수 있다(경로 ""). 빈 경로는 서명하지 않는다.
+  const paths = [row.businessLicensePhotoPath, row.bankbookPhotoPath];
+  const signed = await getCompletionPhotoSignedUrls(paths.filter(Boolean));
+  const urlOf = (path: string) => (path ? (signed.find((p) => p.path === path) ?? null) : null);
+  const license = urlOf(row.businessLicensePhotoPath);
+  const bankbook = urlOf(row.bankbookPhotoPath);
   return {
     taxDocType: (row.taxDocType as TaxDocType | null) ?? null,
     businessNumber: row.businessNumber,
@@ -257,4 +262,92 @@ export async function reviewSettlementInfo(input: {
       reviewedByAdminId: input.adminId,
     },
   });
+}
+
+/**
+ * 본사(최고 관리자) 대리 입력. 기사가 앱으로 제출하기 어려울 때 본사가 받은 서류로 대신 등록·수정한다.
+ * - 증빙 종류는 세 가지 중 직접 고른다(팝빌 연동 여부로 바꾸지 않는다).
+ * - 사진은 선택이다. 비우면 이전 사진을 그대로 두고, 처음이면 빈 경로로 저장한다.
+ * - 본사가 확인한 정보이므로 바로 「승인」으로 저장한다.
+ * - 변경 이력(field: adminEntry, 증빙 종류가 바뀌면 taxDocType)을 남긴다.
+ */
+export async function saveSettlementInfoByAdmin(input: {
+  installerId: string;
+  adminId: string;
+  data: SettlementInfoInput;
+}): Promise<void> {
+  const { installerId, adminId } = input;
+  const installer = await prisma.installer.findUnique({ where: { id: installerId }, select: { id: true } });
+  if (!installer) throw new SettlementInfoError("NOT_FOUND");
+  const existing = await prisma.installerSettlementInfo.findUnique({
+    where: { installerId },
+    select: { taxDocType: true, businessLicensePhotoPath: true, bankbookPhotoPath: true },
+  });
+
+  const prefix = installerDocPrefix(installerId);
+  const newPaths = [input.data.businessLicensePhotoPath, input.data.bankbookPhotoPath].filter(Boolean);
+  for (const path of newPaths) {
+    if (!path.startsWith(prefix) || path.includes("..")) throw new SettlementInfoError("PHOTO_REQUIRED");
+  }
+  if (newPaths.length > 0 && (await findMissingPhotos(newPaths)).length > 0) {
+    throw new SettlementInfoError("PHOTO_MISSING");
+  }
+  // 검증은 기사 제출과 같게 하되, 사진은 비어 있어도 되도록 자리만 채워 넘긴다.
+  const placeholder = `${prefix}admin-entry.jpg`;
+  const parsed = parseSettlementInfoInput(
+    installerId,
+    {
+      ...input.data,
+      businessLicensePhotoPath: input.data.businessLicensePhotoPath || placeholder,
+      bankbookPhotoPath: input.data.bankbookPhotoPath || placeholder,
+    },
+    { taxDocTypeEnabled: true },
+  );
+  const licensePath = input.data.businessLicensePhotoPath || existing?.businessLicensePhotoPath || "";
+  const bankbookPath = input.data.bankbookPhotoPath || existing?.bankbookPhotoPath || "";
+
+  const existingType = (existing?.taxDocType as TaxDocType | null | undefined) ?? null;
+  const { accountNumber, ...rest } = parsed;
+  const now = new Date();
+  const data = {
+    ...rest,
+    businessLicensePhotoPath: licensePath,
+    bankbookPhotoPath: bankbookPath,
+    accountNumberEncrypted: encryptPii(accountNumber),
+    status: "APPROVED",
+    rejectReason: null,
+    reviewedAt: now,
+    reviewedByAdminId: adminId,
+  };
+  await prisma.$transaction([
+    prisma.installerSettlementInfo.upsert({
+      where: { installerId },
+      create: { installerId, ...data, submittedAt: now },
+      update: data,
+    }),
+    prisma.installerSettlementInfoChange.create({
+      data: {
+        installerId,
+        field: "adminEntry",
+        fromValue: existing ? "UPDATE" : null,
+        toValue: existing ? "본사 대리 수정" : "본사 대리 등록",
+        source: "ADMIN",
+        changedByAdminId: adminId,
+      },
+    }),
+    ...(parsed.taxDocType !== existingType
+      ? [
+          prisma.installerSettlementInfoChange.create({
+            data: {
+              installerId,
+              field: "taxDocType",
+              fromValue: existingType,
+              toValue: parsed.taxDocType,
+              source: "ADMIN",
+              changedByAdminId: adminId,
+            },
+          }),
+        ]
+      : []),
+  ]);
 }
