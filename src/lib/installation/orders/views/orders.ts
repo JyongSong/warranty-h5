@@ -31,7 +31,8 @@ export type InstallationOrderSearchField =
   | "installerPhone"
   | "orderDate"
   | "installerDateRange"
-  | "completedDate";
+  | "completedDate"
+  | "installerCompletedDate";
 export type InstallationOrderSearchCondition = {
   field: InstallationOrderSearchField;
   keyword?: string;
@@ -392,18 +393,28 @@ async function buildInstallationOrderSelectedSearchWhere(
 
   // 완료일 = 기사 완료 제출 시각(installEndAt). 날짜는 KST 기준.
   if (condition.field === "completedDate") {
-    const from = normalizeDateOnlySearchValue(condition.from);
-    const to = normalizeDateOnlySearchValue(condition.to);
-    if (!from && !to) return null;
+    return buildCompletedDateWhere(condition);
+  }
+
+  // 기사 + 완료일 범위. 거절·타임아웃한 기사가 아니라 실제로 맡아 완료한 기사로 찾는다.
+  if (condition.field === "installerCompletedDate") {
+    const installerKeyword = condition.keyword?.trim();
+    const completedDateWhere = buildCompletedDateWhere(condition);
+    if (!installerKeyword || !completedDateWhere) return null;
+
+    const installerIds = await findInstallerIds({ OR: buildInstallerKeywordClauses(installerKeyword) });
+    if (installerIds.length === 0) return { id: "__NO_MATCHING_INSTALLER__" };
+
     return {
-      completion: {
-        is: {
-          installEndAt: {
-            ...(from ? { gte: kstDayStart(from, 0) } : {}),
-            ...(to ? { lt: kstDayStart(to, 1) } : {}),
-          },
+      AND: [
+        {
+          OR: [
+            { currentInstallerId: { in: installerIds } },
+            { completion: { is: { submittedInstallerId: { in: installerIds } } } },
+          ],
         },
-      },
+        completedDateWhere,
+      ],
     };
   }
 
@@ -419,15 +430,7 @@ async function buildInstallationOrderSelectedSearchWhere(
     const range = buildCompactStringDateRange(condition);
     if (!installerKeyword || !range) return null;
 
-    const orClauses: Prisma.InstallerWhereInput[] = [
-      { name: { contains: installerKeyword, mode: "insensitive" } },
-      { branch: { contains: installerKeyword, mode: "insensitive" } },
-    ];
-    const phoneKeyword = normalizePhone(installerKeyword);
-    if (phoneKeyword) {
-      orClauses.push({ phone: { contains: phoneKeyword, mode: "insensitive" } });
-    }
-    const installerIds = await findInstallerIds({ OR: orClauses });
+    const installerIds = await findInstallerIds({ OR: buildInstallerKeywordClauses(installerKeyword) });
 
     return {
       AND: [buildInstallerIdOrderWhere(installerIds), { source: { is: { dueDate: range } } }],
@@ -487,6 +490,37 @@ function normalizeSelectedPhone11(value: string) {
     }
     throw error;
   }
+}
+
+// 기사 이름·브랜치·전화번호 중 하나라도 키워드를 포함하면 맞는 것으로 본다.
+function buildInstallerKeywordClauses(keyword: string): Prisma.InstallerWhereInput[] {
+  const clauses: Prisma.InstallerWhereInput[] = [
+    { name: { contains: keyword, mode: "insensitive" } },
+    { branch: { contains: keyword, mode: "insensitive" } },
+  ];
+  const phoneKeyword = normalizePhone(keyword);
+  if (phoneKeyword) {
+    clauses.push({ phone: { contains: phoneKeyword, mode: "insensitive" } });
+  }
+  return clauses;
+}
+
+function buildCompletedDateWhere(
+  condition: InstallationOrderSearchCondition,
+): Prisma.InstallationOrderWhereInput | null {
+  const from = normalizeDateOnlySearchValue(condition.from);
+  const to = normalizeDateOnlySearchValue(condition.to);
+  if (!from && !to) return null;
+  return {
+    completion: {
+      is: {
+        installEndAt: {
+          ...(from ? { gte: kstDayStart(from, 0) } : {}),
+          ...(to ? { lt: kstDayStart(to, 1) } : {}),
+        },
+      },
+    },
+  };
 }
 
 async function findInstallerIds(where: Prisma.InstallerWhereInput) {

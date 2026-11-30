@@ -16,7 +16,7 @@ export function parseInstallationOrderSearchCondition(
     return { field, from, to };
   }
 
-  if (field === "installerDateRange") {
+  if (field === "installerDateRange" || field === "installerCompletedDate") {
     const keyword = getSingleSearchParam(searchParams.searchKeyword);
     const from = getDateOnlySearchParam(searchParams.searchFrom);
     const to = getDateOnlySearchParam(searchParams.searchTo);
@@ -42,7 +42,8 @@ export function parseInstallationOrderSearchField(
     field === "installerPhone" ||
     field === "orderDate" ||
     field === "installerDateRange" ||
-    field === "completedDate"
+    field === "completedDate" ||
+    field === "installerCompletedDate"
   ) {
     return field;
   }

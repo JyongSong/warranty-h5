@@ -599,6 +599,65 @@ describe("listInstallationOrderStatuses", () => {
     });
   });
 
+  it("filters by the installer who completed the order and completion date", async () => {
+    count.mockResolvedValue(0);
+    installerFindMany.mockResolvedValue([{ id: "installer-1" }]);
+
+    await countInstallationOrderStatuses({
+      statusView: "completed",
+      searchCondition: { field: "installerCompletedDate", keyword: "김완구", from: "2026-11-01", to: "2026-11-30" },
+    });
+    expect(installerFindMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { name: { contains: "김완구", mode: "insensitive" } },
+          { branch: { contains: "김완구", mode: "insensitive" } },
+        ],
+      },
+      select: { id: true },
+    });
+    expect(count).toHaveBeenCalledWith({
+      where: {
+        status: "COMPLETED",
+        AND: [
+          {
+            AND: [
+              {
+                OR: [
+                  { currentInstallerId: { in: ["installer-1"] } },
+                  { completion: { is: { submittedInstallerId: { in: ["installer-1"] } } } },
+                ],
+              },
+              {
+                completion: {
+                  is: {
+                    installEndAt: {
+                      gte: new Date("2026-10-31T15:00:00.000Z"),
+                      lt: new Date("2026-11-30T15:00:00.000Z"),
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    });
+  });
+
+  it("returns nothing for 기사+완료일 when no installer matches", async () => {
+    count.mockResolvedValue(0);
+    installerFindMany.mockResolvedValue([]);
+
+    await countInstallationOrderStatuses({
+      statusView: "completed",
+      searchCondition: { field: "installerCompletedDate", keyword: "없는기사", from: "2026-11-01", to: "2026-11-30" },
+    });
+    expect(count).toHaveBeenCalledWith({
+      where: { status: "COMPLETED", AND: [{ id: "__NO_MATCHING_INSTALLER__" }] },
+    });
+  });
+
   it("counts customer input SMS required installation orders when requested", async () => {
     count.mockResolvedValue(2);
 

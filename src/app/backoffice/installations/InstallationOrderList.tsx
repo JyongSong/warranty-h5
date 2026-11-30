@@ -123,6 +123,7 @@ const SEARCH_FIELD_OPTIONS: Array<{ field: InstallationOrderSearchField; label: 
   { field: "installerPhone", label: "기사전화번호" },
   { field: "installerDateRange", label: "기사+기간" },
   { field: "completedDate", label: "완료일 범위" },
+  { field: "installerCompletedDate", label: "기사+완료일" },
 ];
 
 type InlineSearchDateRange = {
@@ -943,7 +944,9 @@ function InstallationOrderInlineSearchForm({
 }) {
   const options = fieldOptions
     ? fieldOptions.flatMap((field) => SEARCH_FIELD_OPTIONS.filter((option) => option.field === field))
-    : SEARCH_FIELD_OPTIONS.filter((option) => option.field !== "completedDate");
+    : SEARCH_FIELD_OPTIONS.filter(
+        (option) => option.field !== "completedDate" && option.field !== "installerCompletedDate",
+      );
   const initialSelectedField = searchCondition?.field ?? options[0]?.field ?? "orderDate";
   const [selectedField, setSelectedField] = useState<InstallationOrderSearchField>(
     initialSelectedField,
@@ -953,14 +956,16 @@ function InstallationOrderInlineSearchForm({
   );
   const isDateField =
     selectedField === "desiredInstallDate" || selectedField === "orderDate" || selectedField === "completedDate";
-  const isInstallerDateRange = selectedField === "installerDateRange";
+  const isInstallerDateRange =
+    selectedField === "installerDateRange" || selectedField === "installerCompletedDate";
   const handleSearchFieldChange = (field: InstallationOrderSearchField) => {
     setSelectedField(field);
     if (
       field === "desiredInstallDate" ||
       field === "orderDate" ||
       field === "installerDateRange" ||
-      field === "completedDate"
+      field === "completedDate" ||
+      field === "installerCompletedDate"
     ) {
       setDateRange(getInitialInlineSearchDateRange(searchCondition, field));
     }
@@ -1320,6 +1325,7 @@ function getSearchKeywordPlaceholder(field: InstallationOrderSearchField) {
     installerName: "서울강남기사",
     installerPhone: "01012345678",
     installerDateRange: "기사이름 또는 전화번호",
+    installerCompletedDate: "기사이름 또는 전화번호",
   };
 
   return placeholders[field] ?? "검색어";
@@ -1344,7 +1350,7 @@ export function getDefaultInlineSearchDateRange(
   now = new Date(),
 ): InlineSearchDateRange | undefined {
   const today = new Date(`${getKstTodayDateString(now)}T00:00:00.000Z`);
-  if (field === "completedDate") {
+  if (field === "completedDate" || field === "installerCompletedDate") {
     return { from: formatUtcDateOnly(addUtcDays(today, -30)), to: formatUtcDateOnly(today) };
   }
   if (field !== "desiredInstallDate") return undefined;
