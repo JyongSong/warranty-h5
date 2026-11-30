@@ -3,6 +3,10 @@ import { prisma } from "@/lib/prisma";
 import type { FetchedInstallationOrder } from "@/lib/installation/orders/source/fetch/model";
 import { mapErpRowsToFetchedInstallationOrders } from "@/lib/installation/orders/source/fetch/service";
 import {
+  findExistingQueueOrders,
+  type ExistingQueueOrder,
+} from "@/lib/installation/orders/source/existing-queue";
+import {
   annotateFetchedInstallationOrderValidation,
   saveFetchedInstallationOrderSources,
 } from "@/lib/installation/orders/source/persistence";
@@ -11,12 +15,9 @@ import {
 // 찾아 설치 업무 큐에 수동으로 넣는다. 저장은 동기화와 같은 경로를 써서
 // source_key 가 같으면 나중에 동기화가 다시 가져와도 중복되지 않는다.
 
-const MAX_ORDER_NUMBER_LENGTH = 50;
+export type { ExistingQueueOrder };
 
-export type ExistingQueueOrder = {
-  installationOrderId: string;
-  status: string;
-};
+const MAX_ORDER_NUMBER_LENGTH = 50;
 
 export type ErpOrderLookupItem = FetchedInstallationOrder & {
   fully_shipped: boolean;
@@ -73,34 +74,4 @@ export async function addErpOrderToInstallationQueue({
   if (!source?.order) throw new ErpOrderManualAddError("QUEUE_ADD_FAILED");
 
   return { installationOrderId: source.order.id };
-}
-
-// 같은 주문이 다른 주문과 묶여(같은 전화번호) 이미 들어가 있으면 source_key 가
-// 달라진다. 출고번호·주문번호가 겹치는 원천도 이미 들어간 것으로 본다.
-async function findExistingQueueOrders(order: FetchedInstallationOrder): Promise<ExistingQueueOrder[]> {
-  const noGirls = splitNumbers(order.no_girl);
-  const orderNumbers = splitNumbers(order.order_numbers);
-
-  const sources = await prisma.installationOrderSource.findMany({
-    where: {
-      channel: "SELF",
-      OR: [
-        { sourceKey: order.source_key },
-        ...noGirls.map((value) => ({ noGirl: { contains: value } })),
-        ...orderNumbers.map((value) => ({ orderNumbers: { contains: value } })),
-      ],
-    },
-    select: { order: { select: { id: true, status: true } } },
-  });
-
-  return sources.flatMap((source) =>
-    source.order ? [{ installationOrderId: source.order.id, status: source.order.status }] : [],
-  );
-}
-
-function splitNumbers(value: string | null | undefined) {
-  return (value ?? "")
-    .split(",")
-    .map((token) => token.trim())
-    .filter(Boolean);
 }
