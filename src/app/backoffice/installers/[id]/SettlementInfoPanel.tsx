@@ -10,6 +10,7 @@ import {
 import type { SettlementInfoView } from "@/lib/installer/settlement-info";
 import { getBackofficeButtonClass } from "../../backoffice-button-styles";
 import { reviewSettlementInfoAction } from "./settlement-info-actions";
+import AdminSettlementInfoForm from "./AdminSettlementInfoForm";
 
 const STATUS_CLASS: Record<string, string> = {
   SUBMITTED: "bg-amber-100 text-amber-800",
@@ -26,16 +27,20 @@ export default function SettlementInfoPanel({
   installerId,
   info,
   canManage,
+  canProxyEdit,
 }: {
   installerId: string;
   info: SettlementInfoView | null;
   canManage: boolean;
+  /** 최고 관리자: 정산 정보 대신 등록·수정 */
+  canProxyEdit: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
 
   function review(approve: boolean) {
     setError(null);
@@ -53,7 +58,14 @@ export default function SettlementInfoPanel({
   return (
     <section className="mb-6 rounded-xl border border-zinc-200 bg-white p-5">
       <div className="mb-4 flex items-center justify-between gap-3">
-        <h3 className="text-sm font-semibold text-zinc-800">정산 정보</h3>
+        <div className="flex items-center gap-3">
+          <h3 className="text-sm font-semibold text-zinc-800">정산 정보</h3>
+          {canProxyEdit && !editing ? (
+            <button className="text-xs text-blue-700 underline" onClick={() => setEditing(true)}>
+              {info ? "직접 수정" : "대신 등록"}
+            </button>
+          ) : null}
+        </div>
         {info ? (
           <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${STATUS_CLASS[info.status] ?? ""}`}>
             {SETTLEMENT_INFO_STATUS_LABEL[info.status] ?? info.status}
@@ -62,6 +74,12 @@ export default function SettlementInfoPanel({
           <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-bold text-zinc-500">미등록</span>
         )}
       </div>
+
+      {editing ? (
+        <div className="mb-4">
+          <AdminSettlementInfoForm installerId={installerId} info={info} onClose={() => setEditing(false)} />
+        </div>
+      ) : null}
 
       {!info ? (
         <p className="text-sm text-zinc-500">기사가 앱의 「내 정보 → 정산 정보 등록」에서 아직 제출하지 않았습니다.</p>
@@ -89,8 +107,8 @@ export default function SettlementInfoPanel({
           ) : null}
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <Photo label="사업자등록증" url={info.businessLicensePhotoUrl} />
-            <Photo label="통장 사본" url={info.bankbookPhotoUrl} />
+            <Photo label="사업자등록증" url={info.businessLicensePhotoUrl} missing={!info.businessLicensePhotoPath} />
+            <Photo label="통장 사본" url={info.bankbookPhotoUrl} missing={!info.bankbookPhotoPath} />
           </div>
 
           <p className="text-xs text-zinc-500">
@@ -143,7 +161,7 @@ function Item({ label, value, strong }: { label: string; value: string; strong?:
   );
 }
 
-function Photo({ label, url }: { label: string; url: string | null }) {
+function Photo({ label, url, missing }: { label: string; url: string | null; missing?: boolean }) {
   return (
     <div>
       <div className="mb-1 text-xs text-zinc-500">{label}</div>
@@ -154,7 +172,7 @@ function Photo({ label, url }: { label: string; url: string | null }) {
         </a>
       ) : (
         <div className="flex h-48 items-center justify-center rounded-lg border border-dashed border-zinc-300 text-xs text-zinc-400">
-          사진을 불러오지 못했습니다
+          {missing ? "사진 없음 (본사 대리 입력)" : "사진을 불러오지 못했습니다"}
         </div>
       )}
     </div>

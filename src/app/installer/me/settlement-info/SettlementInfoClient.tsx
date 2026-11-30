@@ -134,7 +134,7 @@ export default function SettlementInfoClient({
 
   // 이미 올린 사진은 경로를 그대로 다시 제출한다. 새로 고르면 그 파일로 바꾼다.
   const [licenseExisting, setLicenseExisting] = useState(
-    info
+    info?.businessLicensePhotoPath
       ? {
           path: info.businessLicensePhotoPath,
           url: info.businessLicensePhotoUrl,
@@ -142,7 +142,7 @@ export default function SettlementInfoClient({
       : null,
   );
   const [bankbookExisting, setBankbookExisting] = useState(
-    info ? { path: info.bankbookPhotoPath, url: info.bankbookPhotoUrl } : null,
+    info?.bankbookPhotoPath ? { path: info.bankbookPhotoPath, url: info.bankbookPhotoUrl } : null,
   );
   const [licenseFile, setLicenseFile] = useState<File[]>([]);
   const [bankbookFile, setBankbookFile] = useState<File[]>([]);
