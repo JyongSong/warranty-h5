@@ -84,6 +84,7 @@ export default async function InstallationOrdersPage({ searchParams }: PageProps
 
 const COMPLETED_SEARCH_FIELDS: InstallationOrderSearchField[] = [
   "completedDate",
+  "installerCompletedDate",
   "orderNumber",
   "customerName",
   "customerPhone",
