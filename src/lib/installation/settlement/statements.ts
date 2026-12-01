@@ -438,6 +438,16 @@ export async function listInstallerMonthStatements(installerId: string, ym: stri
   return Promise.all(rows.map((r) => toView(r, false)));
 }
 
+/**
+ * 기사가 지금 처리해야 할 정산서(달과 관계없이): 지급 전이고 증빙이 대기·반려인 것. 오래된 달부터.
+ * 「이력·정산」은 달별로 보여서, 여러 달을 한꺼번에 발행하면 지난 달 정산서를 놓치기 쉽다.
+ */
+export async function listInstallerActionStatements(installerId: string): Promise<StatementView[]> {
+  const rows = await loadStatements({ installerId, paidAt: null, evidenceStatus: { in: ["PENDING", "REJECTED"] } });
+  const views = await Promise.all(rows.map((r) => toView(r, false)));
+  return views.sort((a, b) => (a.ym === b.ym ? a.seq - b.seq : a.ym < b.ym ? -1 : 1));
+}
+
 export async function getInstallerStatementById(installerId: string, id: string): Promise<StatementView | null> {
   const [row] = await loadStatements({ installerId, id });
   return row ? toView(row, true) : null;
