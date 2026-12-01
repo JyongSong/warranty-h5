@@ -25,7 +25,7 @@ export async function notifyInstallerSettlement(
   }
   try {
     const installer = await prisma.installer.findUnique({ where: { id: installerId }, select: { phone: true } });
-    const text = `[아카라라이프] ${msg.title}\n${msg.body}\n\n앱 설치가 어려운 분은 아래 주소로 접속해 확인해 주세요.\n${INSTALLER_WEB_URL}`;
+    const text = `[아카라라이프] ${msg.title}\n${msg.body}\n\n아래 주소로 접속해 확인해 주세요. (휴대폰 번호로 로그인)\n${INSTALLER_WEB_URL}`;
     const r = await sendSmsWithResult(installer?.phone, text, msg.title.slice(0, 40));
     if (r.ok) return { channel: "SMS" };
     console.error("[settlement-notify/sms]", installerId, r.error);
