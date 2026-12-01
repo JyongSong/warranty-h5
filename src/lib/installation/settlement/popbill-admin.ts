@@ -2,7 +2,7 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { sendAssignmentPushToInstaller } from "@/lib/installer/devices";
+import { notifyInstallerSettlement } from "@/lib/installer/settlement-notify";
 import {
   NTS_STATE,
   PopbillError,
@@ -170,14 +170,10 @@ export async function voidStatementInvoice(input: {
     },
   });
 
-  try {
-    await sendAssignmentPushToInstaller(row.installerId, {
-      title: `${formatYm(row.ym)} 세금계산서가 취소됐습니다`,
-      body: `사유: ${reason}. 앱에서 다시 발행해 주세요.`,
-    });
-  } catch (error) {
-    console.error("[popbill/void/push]", error);
-  }
+  await notifyInstallerSettlement(row.installerId, {
+    title: `${formatYm(row.ym)} 세금계산서가 취소됐습니다`,
+    body: `사유: ${reason}. 앱에서 다시 발행해 주세요.`,
+  });
   return { method };
 }
 

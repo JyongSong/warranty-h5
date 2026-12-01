@@ -1,7 +1,7 @@
 import "server-only";
 
 import { prisma } from "@/lib/prisma";
-import { sendAssignmentPushToInstaller } from "@/lib/installer/devices";
+import { notifyInstallerSettlement } from "@/lib/installer/settlement-notify";
 import type { TaxDocType } from "@/lib/installer/settlement-info-shared";
 
 /**
@@ -121,14 +121,9 @@ export async function sendSettlementInfoReminders(installerIds: string[]): Promi
       skipped += 1;
       continue;
     }
-    try {
-      // 앱을 설치하지 않은 기사는 기기가 없어 0 이 돌아온다 → 건너뜀으로 센다.
-      if ((await sendAssignmentPushToInstaller(r.id, msg)) > 0) sent += 1;
-      else skipped += 1;
-    } catch (error) {
-      console.error("[settlement-info/remind]", r.id, error);
-      skipped += 1;
-    }
+    // 앱이 없는 기사는 문자로 간다. 둘 다 못 보내면 건너뜀으로 센다.
+    if ((await notifyInstallerSettlement(r.id, msg)).channel !== "NONE") sent += 1;
+    else skipped += 1;
   }
   return { sent, skipped: skipped + (ids.length - rows.length) };
 }

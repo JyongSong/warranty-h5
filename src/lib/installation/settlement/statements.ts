@@ -7,7 +7,7 @@ import {
   isPreviewSettlementOverride,
   isSystemSettingEnabled,
 } from "@/lib/backoffice/system-settings";
-import { sendAssignmentPushToInstaller } from "@/lib/installer/devices";
+import { notifyInstallerSettlement } from "@/lib/installer/settlement-notify";
 import {
   findMissingPhotos,
   getCompletionPhotoSignedUrls,
@@ -257,12 +257,20 @@ export async function issueMonthStatements(input: {
     return result;
   });
 
+  // 현금영수증 기사는 지급 뒤에 영수증을 내므로 문구가 다르다.
+  const infos = await prisma.installerSettlementInfo.findMany({
+    where: { installerId: { in: created.map((c) => c.installerId) } },
+    select: { installerId: true, taxDocType: true },
+  });
+  const cashInstallers = new Set(infos.filter((i) => flowOf(i.taxDocType) === "CASH").map((i) => i.installerId));
   await Promise.all(
     created.map(({ installerId, seq }) =>
       notify(
         installerId,
         `${formatYm(ym)} ${seq > 1 ? "추가 정산서" : "정산서"}가 도착했습니다`,
-        "이력·정산 탭에서 금액을 확인하고 증빙을 진행해 주세요.",
+        cashInstallers.has(installerId)
+          ? "이력·정산 탭에서 금액을 확인해 주세요. 지급 후 현금영수증을 발급해 주시면 됩니다."
+          : "이력·정산 탭에서 금액을 확인하고 세금계산서 발행을 진행해 주세요.",
       ),
     ),
   );
@@ -663,12 +671,9 @@ export async function markPaid(input: { statementIds: string[]; adminId: string 
   return targets.length;
 }
 
+/** 앱 푸시, 앱이 없으면 문자 */
 async function notify(installerId: string, title: string, body: string) {
-  try {
-    await sendAssignmentPushToInstaller(installerId, { title, body });
-  } catch (error) {
-    console.error("[settlement/statements/push]", error);
-  }
+  await notifyInstallerSettlement(installerId, { title, body });
 }
 
 /** 기사 정산 기능 공개 여부(시스템 설정). 꺼져 있으면 기사 앱·백오피스에서 숨기고 발행을 막는다. */

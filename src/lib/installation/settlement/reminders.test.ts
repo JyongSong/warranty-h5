@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
-vi.mock("@/lib/installer/devices", () => ({ sendAssignmentPushToInstaller: vi.fn() }));
+vi.mock("@/lib/installer/settlement-notify", () => ({ notifyInstallerSettlement: vi.fn() }));
 vi.mock("@/lib/popbill/client", () => ({ getCertStatus: vi.fn() }));
 vi.mock("@/lib/installer/popbill-tax-invoice", () => ({ isPopbillTaxInvoiceEnabled: vi.fn() }));
 
