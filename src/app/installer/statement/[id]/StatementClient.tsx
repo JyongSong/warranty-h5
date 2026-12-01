@@ -8,6 +8,7 @@ import { createClient } from "@supabase/supabase-js";
 import { compressImage } from "@/lib/installer/image";
 import type { HqInvoiceInfo, StatementLineItem, StatementView } from "@/lib/installation/settlement/statements";
 import { TAX_DOC_TYPE_LABEL, formatBusinessNumber } from "@/lib/installer/settlement-info-shared";
+import PhoneRow from "../../PhoneRow";
 import PhotoPicker from "../../PhotoPicker";
 import * as ui from "../../ui";
 import {
@@ -67,6 +68,12 @@ const ISSUE_ERR: Record<string, string> = {
 };
 
 type PopbillState = { ready: boolean } | null;
+
+/** 정산 문의 담당(본사). 정산서 화면 맨 아래에 통화 버튼과 함께 보인다. */
+const HQ_CONTACTS = [
+  { name: "송지용 프로", phone: "010-9170-3550" },
+  { name: "김시열 프로", phone: "010-9961-4937" },
+];
 
 function todayKst(): string {
   return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
@@ -162,6 +169,13 @@ export default function StatementClient({
           <TaxInvoiceForm s={s} hq={hq} writeDate={writeDate} ymLabel={ymLabel} />
         ) : null}
         {canSubmitCash ? <CashReceiptForm s={s} hq={hq} /> : null}
+
+        <div style={ui.card}>
+          <div style={ui.label}>본사 문의</div>
+          {HQ_CONTACTS.map((c) => (
+            <PhoneRow key={c.phone} label={c.name} phone={c.phone} />
+          ))}
+        </div>
       </div>
     </main>
   );
