@@ -8,7 +8,12 @@ import {
   shiftYm,
 } from "@/lib/installer/monthlySettlement";
 import SettlementRow from "./SettlementRow";
-import { isSettlementLaunched, listInstallerMonthStatements } from "@/lib/installation/settlement/statements";
+import {
+  isSettlementLaunched,
+  listInstallerActionStatements,
+  listInstallerMonthStatements,
+} from "@/lib/installation/settlement/statements";
+import { PendingStatementsBox } from "../statement/PendingStatements";
 import * as ui from "../ui";
 
 export const dynamic = "force-dynamic";
@@ -25,12 +30,13 @@ export default async function InstallerHistoryPage({
   const thisMonth = currentYm();
   const ym = rawYm && isValidYm(rawYm) ? rawYm : thisMonth;
 
-  const [summary, statements] = await Promise.all([
+  // 정산 기능 공개 전에는 정산서 카드를 띄우지 않는다.
+  const launched = await isSettlementLaunched().catch(() => false);
+  const [summary, statements, actionStatements] = await Promise.all([
     getInstallerMonthlySettlement(installer.id, ym),
-    // 정산 기능 공개 전에는 정산서 카드를 띄우지 않는다.
-    isSettlementLaunched()
-      .then((launched) => (launched ? listInstallerMonthStatements(installer.id, ym) : []))
-      .catch(() => []),
+    launched ? listInstallerMonthStatements(installer.id, ym).catch(() => []) : [],
+    // 달과 관계없이 지금 제출해야 할 정산서(여러 달을 한꺼번에 발행해도 놓치지 않게)
+    launched ? listInstallerActionStatements(installer.id).catch(() => []) : [],
   ]);
 
   const prevYm = shiftYm(ym, -1);
@@ -41,6 +47,8 @@ export default async function InstallerHistoryPage({
   return (
     <main style={ui.page}>
       <div style={ui.panel}>
+        <PendingStatementsBox statements={actionStatements} />
+
         <nav style={monthNav} aria-label="월 선택">
           <Link href={`/installer/history?ym=${prevYm}`} style={monthArrow} aria-label="이전 달">
             ‹
