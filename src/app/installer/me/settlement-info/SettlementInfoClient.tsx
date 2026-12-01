@@ -46,7 +46,9 @@ const DOC_TYPES: Array<{ value: TaxDocType; title: string; who: string; desc: st
     value: "CASH_RECEIPT",
     title: "현금영수증",
     who: "세금계산서를 발행할 수 없는 간이과세자",
-    desc: ["정산금을 먼저 받은 뒤 본사 사업자번호로 지출증빙 현금영수증을 발급하고, 앱에 승인번호를 등록해 주세요."],
+    desc: [
+      "매달 1일 정산서가 나오면 5일까지 본사 사업자번호로 지출증빙 현금영수증을 발급하고, 앱에 승인번호를 등록해 주세요. 확인 후 그 달 중에 지급됩니다.",
+    ],
     warning: "해당 거래 방식은 2026년 12월 1일 설치 건부터 중단",
   },
 ];

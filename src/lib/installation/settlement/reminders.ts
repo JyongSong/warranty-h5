@@ -72,11 +72,13 @@ export async function sendInvoiceDeadlineReminders(now = new Date()): Promise<Re
       installer: { select: { settlementInfo: { select: { taxDocType: true } } } },
     },
   });
-  const byInstaller = new Map<string, { yms: Set<string>; count: number; rejected: boolean }>();
+  const byInstaller = new Map<string, { yms: Set<string>; count: number; rejected: boolean; cashOnly: boolean }>();
   for (const r of rows) {
-    if (flowOf(r.taxDocType ?? r.installer.settlementInfo?.taxDocType) !== "TAX") continue;
+    const flow = flowOf(r.taxDocType ?? r.installer.settlementInfo?.taxDocType);
+    if (!flow) continue;
     if (invoiceDeadlineOf(r.createdAt).date !== deadlineDate) continue;
-    const cur = byInstaller.get(r.installerId) ?? { yms: new Set<string>(), count: 0, rejected: false };
+    const cur = byInstaller.get(r.installerId) ?? { yms: new Set<string>(), count: 0, rejected: false, cashOnly: true };
+    cur.cashOnly &&= flow === "CASH";
     cur.yms.add(r.ym);
     cur.count += 1;
     cur.rejected ||= r.evidenceStatus === "REJECTED";
@@ -90,10 +92,12 @@ export async function sendInvoiceDeadlineReminders(now = new Date()): Promise<Re
   for (const [installerId, v] of byInstaller) {
     const months = [...v.yms].sort().map(formatYm).join("·");
     const what = v.count > 1 ? `${months} 정산서 ${v.count}장` : `${months} 정산서`;
+    const doc = v.cashOnly ? "현금영수증" : "세금계산서";
+    const docObj = v.cashOnly ? "현금영수증을" : "세금계산서를";
     const ok = await push(
       installerId,
-      isToday ? `오늘(${deadline})까지 세금계산서를 발행해 주세요` : `세금계산서 제출 기한 ${deadline}`,
-      `${what}의 세금계산서를 ${deadline}까지 발행해 주세요.${v.rejected ? " 반려된 건은 다시 제출해 주세요." : ""} 기한이 지나면 정산금이 다음 달 중에 지급됩니다.`,
+      isToday ? `오늘(${deadline})까지 ${docObj} 발행해 주세요` : `${doc} 제출 기한 ${deadline}`,
+      `${what}의 ${docObj} ${deadline}까지 발행해 주세요.${v.rejected ? " 반려된 건은 다시 제출해 주세요." : ""} 기한이 지나면 정산금이 다음 달 중에 지급됩니다.`,
     );
     if (ok) sent += 1;
     else failed += 1;

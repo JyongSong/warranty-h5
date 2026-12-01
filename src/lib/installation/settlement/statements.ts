@@ -23,13 +23,13 @@ import type { TaxDocType } from "@/lib/installer/settlement-info-shared";
  * 정산서를 만들고(라인 statement_id), M월 정산 주기(SETTLED)에 묶어 금액을 잠근다.
  * 발행 뒤에 M월 건이 늦게 승인되면 다시 미발행으로 보이고, 발행하면 그 기사의 M월 「추가 정산서」(seq 2…)가 된다.
  *
- * 일정(세금계산서): 말일 마감 → 다음 달 1일 정산서 발행 → 5일까지 기사 세금계산서 → 그 달 중 지급.
- *   5일이 지나 낸 세금계산서는 다음 달 중 지급한다(그 달 1일 전에는 지급 처리가 막힌다). invoiceDeadlineOf 참고.
+ * 일정(세금계산서·현금영수증 같음): 말일 마감 → 다음 달 1일 정산서 발행 → 5일까지 기사 증빙 → 그 달 중 지급.
+ *   5일이 지나 낸 증빙은 다음 달 중 지급한다(그 달 1일 전에는 지급 처리가 막힌다). invoiceDeadlineOf 참고.
  *
  * 증빙 흐름(증빙 종류로 갈림):
  *   TAX  (전자·종이 세금계산서): 증빙 제출 → 본사 확인 → 지급.  지급액 = 공급가액 + 부가세(10%, 원 미만 절사)
- *   CASH (현금영수증):            지급 → 승인번호 제출 → 본사 확인. 지급액 = 정산 금액
- *                                 지급 후 영수증을 내지 않으면 기사 앱은 이 화면 말고는 막힌다.
+ *   CASH (현금영수증):            승인번호 제출 → 본사 확인 → 지급.  지급액 = 정산 금액
+ *   (2026-12 전까지 CASH 는 「지급 → 영수증」 순서였다. 그때 지급된 건만 getBlockingStatement 로 앱을 막는다.)
  * 증빙 종류·부가세·지급액은 첫 진행(증빙 제출 또는 지급) 때 정산서에 고정한다.
  */
 
@@ -269,7 +269,7 @@ export async function issueMonthStatements(input: {
         installerId,
         `${formatYm(ym)} ${seq > 1 ? "추가 정산서" : "정산서"}가 도착했습니다`,
         cashInstallers.has(installerId)
-          ? "이력·정산 탭에서 금액을 확인해 주세요. 지급 후 현금영수증을 발급해 주시면 됩니다."
+          ? "이력·정산 탭에서 금액을 확인하고 현금영수증 발급을 진행해 주세요."
           : "이력·정산 탭에서 금액을 확인하고 세금계산서 발행을 진행해 주세요.",
       ),
     ),
@@ -417,7 +417,7 @@ async function toView(row: StatementRow, withPhotos: boolean, now = new Date()):
     invoiceDeadline: deadline.date,
     deadlinePassed: now >= deadline.endsAt,
     payYm,
-    payDeferred: flow === "TAX" && !row.paidAt && now < ymStart(payYm),
+    payDeferred: flow !== null && !row.paidAt && now < ymStart(payYm),
     popbillHistory: Array.isArray(row.popbillHistory) ? (row.popbillHistory as StatementView["popbillHistory"]) : [],
     paidAt: row.paidAt?.toISOString() ?? null,
     infoStatus: info?.status ?? null,
@@ -559,7 +559,7 @@ export async function submitTaxInvoiceEvidence(input: {
   });
 }
 
-/** 현금영수증 승인번호 제출. 지급 후, 대기·반려 상태에서만. 사진은 선택. */
+/** 현금영수증 승인번호 제출. 지급 전, 대기·반려 상태에서만(세금계산서와 같은 순서). 사진은 선택. */
 export async function submitCashReceipt(input: {
   installerId: string;
   statementId: string;
@@ -569,7 +569,7 @@ export async function submitCashReceipt(input: {
 }): Promise<void> {
   const { row, flow } = await loadOwnStatement(input.installerId, input.statementId);
   if (flow !== "CASH" || row.taxDocType !== "CASH_RECEIPT") throw new StatementError("FLOW_MISMATCH");
-  if (!row.paidAt) throw new StatementError("NOT_PAID_YET");
+  if (row.paidAt) throw new StatementError("ALREADY_PAID");
   if (row.evidenceStatus !== "PENDING" && row.evidenceStatus !== "REJECTED") throw new StatementError("NOT_SUBMITTABLE");
   const receiptNo = input.receiptNo.replace(/[^\dA-Za-z]/g, "");
   if (receiptNo.length < 6 || receiptNo.length > 20) throw new StatementError("RECEIPT_NO_INVALID");
@@ -627,8 +627,8 @@ export function payBlockReason(
   if (v.paidAt) return "이미 지급";
   if (v.infoStatus !== "APPROVED") return "정산 정보 미승인";
   if (!v.flow) return "증빙 종류 미선택";
-  if (v.flow === "TAX" && v.evidenceStatus !== "CONFIRMED") return "세금계산서 확인 전";
-  if (v.flow === "TAX" && v.payDeferred) return `기한 후 제출 · ${Number(v.payYm.slice(5))}월 지급`;
+  if (v.evidenceStatus !== "CONFIRMED") return v.flow === "TAX" ? "세금계산서 확인 전" : "현금영수증 확인 전";
+  if (v.payDeferred) return `기한 후 제출 · ${Number(v.payYm.slice(5))}월 지급`;
   return null;
 }
 
@@ -659,13 +659,7 @@ export async function markPaid(input: { statementIds: string[]; adminId: string 
 
   await Promise.all(
     targets.map((v) =>
-      v.flow === "CASH"
-        ? notify(
-            v.installerId,
-            `${formatYm(v.ym)} 정산금 ${v.payAmount.toLocaleString()}원 지급 완료`,
-            "본사 사업자번호로 지출증빙 현금영수증을 발급하고 앱에 승인번호를 등록해 주세요. 등록 전에는 앱 사용이 제한됩니다.",
-          )
-        : notify(v.installerId, `${formatYm(v.ym)} 정산금 ${v.payAmount.toLocaleString()}원 지급 완료`, "확인해 주세요."),
+      notify(v.installerId, `${formatYm(v.ym)} 정산금 ${v.payAmount.toLocaleString()}원 지급 완료`, "확인해 주세요."),
     ),
   );
   return targets.length;
