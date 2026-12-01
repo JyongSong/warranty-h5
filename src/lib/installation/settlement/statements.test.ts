@@ -47,14 +47,16 @@ describe("payBlockReason", () => {
   it("allows paying confirmed tax invoices", () => expect(payBlockReason(base)).toBeNull());
   it("blocks tax invoices before confirmation", () =>
     expect(payBlockReason({ ...base, evidenceStatus: "SUBMITTED" })).not.toBeNull());
-  it("allows cash receipts before evidence", () =>
-    expect(payBlockReason({ ...base, flow: "CASH", evidenceStatus: "PENDING" })).toBeNull());
+  it("blocks cash receipts before the receipt is confirmed", () =>
+    expect(payBlockReason({ ...base, flow: "CASH", evidenceStatus: "PENDING" })).toBe("현금영수증 확인 전"));
+  it("allows paying confirmed cash receipts", () =>
+    expect(payBlockReason({ ...base, flow: "CASH", evidenceStatus: "CONFIRMED" })).toBeNull());
   it("blocks when settlement info is not approved", () =>
     expect(payBlockReason({ ...base, infoStatus: "SUBMITTED" })).not.toBeNull());
   it("blocks late tax invoices until the next month", () =>
     expect(payBlockReason({ ...base, payDeferred: true, payYm: "2027-01" })).toBe("기한 후 제출 · 1월 지급"));
-  it("does not defer cash receipts", () =>
-    expect(payBlockReason({ ...base, flow: "CASH", evidenceStatus: "PENDING", payDeferred: true })).toBeNull());
+  it("defers late cash receipts the same way", () =>
+    expect(payBlockReason({ ...base, flow: "CASH", payDeferred: true, payYm: "2027-01" })).toBe("기한 후 제출 · 1월 지급"));
 });
 
 describe("invoice deadline (1일 발행 → 5일 기한 → 그 달 중 지급)", () => {

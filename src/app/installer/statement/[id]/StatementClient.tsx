@@ -102,7 +102,7 @@ export default function StatementClient({
   const canSubmitTax =
     s.flow === "TAX" && !s.paidAt && (s.evidenceStatus === "PENDING" || s.evidenceStatus === "REJECTED");
   const canSubmitCash =
-    s.flow === "CASH" && Boolean(s.paidAt) && (s.evidenceStatus === "PENDING" || s.evidenceStatus === "REJECTED");
+    s.flow === "CASH" && !s.paidAt && (s.evidenceStatus === "PENDING" || s.evidenceStatus === "REJECTED");
 
   return (
     <main style={ui.page}>
@@ -219,21 +219,36 @@ function StatusBox({ s, appIssue }: { s: StatementView; appIssue: boolean }) {
       </Notice>
     );
   }
-  // 현금영수증
+  // 현금영수증: 세금계산서와 같은 순서(영수증 제출 → 본사 확인 → 지급)
   const ending = <p style={discontinue}>※ 현금영수증 거래 방식은 2026년 12월 1일 설치 건부터 중단됩니다.</p>;
-  if (!s.paidAt) {
+  if (s.paidAt) return <Notice tone="ok" title="지급 완료">정산금이 지급됐습니다.{ending}</Notice>;
+  if (s.evidenceStatus === "CONFIRMED") {
     return (
-      <Notice tone="info" title="본사 지급 대기">
-        지급되면 알림을 드립니다. 지급 후 바로 현금영수증을 발급하고 승인번호를 등록해 주세요.
+      <Notice tone="ok" title="현금영수증 확인 완료">
+        {payLabel(s.payYm)}에 지급됩니다.
+        {s.payDeferred ? ` (기한 ${mdLabel(s.invoiceDeadline)} 이후 제출)` : ""}
+      </Notice>
+    );
+  }
+  if (s.evidenceStatus === "SUBMITTED") {
+    return (
+      <Notice tone="info" title="본사 확인 중">
+        현금영수증을 확인하고 있습니다. 확인되면 {payLabel(s.payYm)}에 지급됩니다.
+      </Notice>
+    );
+  }
+  if (s.deadlinePassed) {
+    return (
+      <Notice tone="warn" title={`제출 기한(${mdLabel(s.invoiceDeadline)})이 지났습니다`}>
+        아래 안내대로 현금영수증을 발급하고 승인번호를 등록해 주세요. 지금 제출하면 {payLabel(s.payYm)}에 지급됩니다.
         {ending}
       </Notice>
     );
   }
-  if (s.evidenceStatus === "CONFIRMED") return <Notice tone="ok" title="완료">현금영수증 확인이 끝났습니다.{ending}</Notice>;
-  if (s.evidenceStatus === "SUBMITTED") return <Notice tone="info" title="본사 확인 중">현금영수증을 확인하고 있습니다.</Notice>;
   return (
-    <Notice tone="error" title="현금영수증을 등록해 주세요">
-      정산금이 지급됐습니다. 현금영수증 승인번호를 등록하기 전에는 앱의 다른 기능을 쓸 수 없습니다.
+    <Notice tone="info" title={`현금영수증을 발급해 주세요 (${mdLabel(s.invoiceDeadline)}까지)`}>
+      아래 안내대로 현금영수증을 발급하고 승인번호를 등록해 주세요. {mdLabel(s.invoiceDeadline)}까지 내시면{" "}
+      {payLabel(s.payYm)}에 지급되고, 늦으면 다음 달 중에 지급됩니다.
       {ending}
     </Notice>
   );

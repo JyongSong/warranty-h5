@@ -141,9 +141,9 @@ function statementStage(s: {
     if (s.evidenceStatus === "PENDING") return { text: "세금계산서 제출 필요", ...todo };
     return { text: s.evidenceStatus === "CONFIRMED" ? "지급 대기" : "본사 확인 중", ...wait };
   }
-  if (!s.paidAt) return { text: "지급 대기", ...wait };
-  if (s.evidenceStatus === "PENDING") return { text: "현금영수증 등록 필요", ...todo };
-  return { text: s.evidenceStatus === "CONFIRMED" ? "완료" : "본사 확인 중", ...(s.evidenceStatus === "CONFIRMED" ? done : wait) };
+  if (s.paidAt) return { text: "지급 완료", ...done };
+  if (s.evidenceStatus === "PENDING") return { text: "현금영수증 제출 필요", ...todo };
+  return { text: s.evidenceStatus === "CONFIRMED" ? "지급 대기" : "본사 확인 중", ...wait };
 }
 
 function BreakdownRow({ label, count, amount }: { label: string; count: number; amount: number }) {
