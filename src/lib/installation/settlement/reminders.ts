@@ -1,7 +1,7 @@
 import "server-only";
 
 import { prisma } from "@/lib/prisma";
-import { sendAssignmentPushToInstaller } from "@/lib/installer/devices";
+import { notifyInstallerSettlement } from "@/lib/installer/settlement-notify";
 import { getCertStatus } from "@/lib/popbill/client";
 import { isPopbillTaxInvoiceEnabled } from "@/lib/installer/popbill-tax-invoice";
 import {
@@ -39,14 +39,9 @@ export const CERT_REMINDER_DAYS = [30, 14, 7, 3, 1] as const;
 
 export type ReminderResult = { targets: number; sent: number; failed: number };
 
+/** 앱 푸시, 앱이 없으면 문자. 둘 다 못 보냈으면 false */
 async function push(installerId: string, title: string, body: string): Promise<boolean> {
-  try {
-    await sendAssignmentPushToInstaller(installerId, { title, body });
-    return true;
-  } catch (error) {
-    console.error("[settlement/reminders/push]", installerId, error);
-    return false;
-  }
+  return (await notifyInstallerSettlement(installerId, { title, body })).channel !== "NONE";
 }
 
 /**

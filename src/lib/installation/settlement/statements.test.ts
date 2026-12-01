@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
-vi.mock("@/lib/installer/devices", () => ({ sendAssignmentPushToInstaller: async () => 0 }));
+vi.mock("@/lib/installer/settlement-notify", () => ({ notifyInstallerSettlement: async () => ({ channel: "NONE" }) }));
 vi.mock("@/lib/installer/storage", () => ({}));
 vi.mock("@/lib/backoffice/system-settings", () => ({ SYSTEM_SETTING_KEYS: {}, getSystemSettingValue: async () => null, isSystemSettingEnabled: async () => false }));
 

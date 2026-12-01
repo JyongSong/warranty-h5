@@ -7,7 +7,7 @@ import {
   isPreviewSettlementOverride,
   isSystemSettingEnabled,
 } from "@/lib/backoffice/system-settings";
-import { sendAssignmentPushToInstaller } from "@/lib/installer/devices";
+import { notifyInstallerSettlement } from "@/lib/installer/settlement-notify";
 import {
   findMissingPhotos,
   getCompletionPhotoSignedUrls,
@@ -663,12 +663,9 @@ export async function markPaid(input: { statementIds: string[]; adminId: string 
   return targets.length;
 }
 
+/** 앱 푸시, 앱이 없으면 문자 */
 async function notify(installerId: string, title: string, body: string) {
-  try {
-    await sendAssignmentPushToInstaller(installerId, { title, body });
-  } catch (error) {
-    console.error("[settlement/statements/push]", error);
-  }
+  await notifyInstallerSettlement(installerId, { title, body });
 }
 
 /** 기사 정산 기능 공개 여부(시스템 설정). 꺼져 있으면 기사 앱·백오피스에서 숨기고 발행을 막는다. */
