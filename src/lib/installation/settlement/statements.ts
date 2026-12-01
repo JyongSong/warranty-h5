@@ -578,7 +578,11 @@ export async function submitCashReceipt(input: {
   photoPaths: string[];
 }): Promise<void> {
   const { row, flow } = await loadOwnStatement(input.installerId, input.statementId);
-  if (flow !== "CASH" || row.taxDocType !== "CASH_RECEIPT") throw new StatementError("FLOW_MISMATCH");
+  // 정산서의 증빙 종류는 첫 진행 때 고정된다. 영수증을 먼저 내는 지금 순서에서는 아직 비어 있을 수 있다
+  // (정산 정보의 현금영수증을 따른다). 이미 다른 종류로 고정됐으면 막는다.
+  if (flow !== "CASH" || (row.taxDocType !== null && row.taxDocType !== "CASH_RECEIPT")) {
+    throw new StatementError("FLOW_MISMATCH");
+  }
   if (row.paidAt) throw new StatementError("ALREADY_PAID");
   if (row.evidenceStatus !== "PENDING" && row.evidenceStatus !== "REJECTED") throw new StatementError("NOT_SUBMITTABLE");
   const receiptNo = input.receiptNo.replace(/[^\dA-Za-z]/g, "");
@@ -587,9 +591,14 @@ export async function submitCashReceipt(input: {
   checkPhotoPaths(row.id, input.photoPaths, { min: 0, max: 2 });
   if ((await findMissingPhotos(input.photoPaths)).length > 0) throw new StatementError("PHOTO_MISSING");
 
+  const { vatAmount, payAmount } = computeAmounts(row.baseAmount, flow);
   await prisma.settlementStatement.update({
     where: { id: row.id },
     data: {
+      // 첫 진행: 증빙 종류·금액을 정산서에 고정한다(세금계산서 제출과 같다).
+      taxDocType: "CASH_RECEIPT",
+      vatAmount,
+      payAmount,
       evidenceStatus: "SUBMITTED",
       cashReceiptNo: receiptNo,
       cashReceiptDate: input.receiptDate,
