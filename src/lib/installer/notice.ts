@@ -184,5 +184,11 @@ export function buildOrderGuideLines({
     });
   }
 
+  // 모든 건 공통. 완료 등록 화면 기타 청구 카드와 같은 문안.
+  lines.push({
+    tone: "warn",
+    text: "현장 상황에 따라 보강판, 부자재 또는 부가 작업 필요시 추가 요금은 고객님께 청구하세요.",
+  });
+
   return lines;
 }
