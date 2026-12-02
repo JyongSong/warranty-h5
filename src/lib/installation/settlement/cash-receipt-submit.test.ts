@@ -14,8 +14,8 @@ vi.mock("@/lib/backoffice/system-settings", () => ({ SYSTEM_SETTING_KEYS: {}, ge
 
 const { submitCashReceipt } = await import("./statements");
 
-const row = (taxDocType: string | null, infoType: string | null) => ({
-  id: "st1", installerId: "i1", baseAmount: 125000, paidAt: null, evidenceStatus: "PENDING", taxDocType,
+const row = (taxDocType: string | null, infoType: string | null, evidenceStatus = "PENDING") => ({
+  id: "st1", installerId: "i1", baseAmount: 125000, paidAt: null, evidenceStatus, taxDocType,
   installer: { settlementInfo: { taxDocType: infoType } },
 });
 const input = { installerId: "i1", statementId: "st1", receiptNo: "147365243", receiptDate: "2026-12-01", photoPaths: [] };
@@ -33,9 +33,17 @@ describe("submitCashReceipt (영수증 먼저 제출)", () => {
     expect(data).toMatchObject({ taxDocType: "CASH_RECEIPT", vatAmount: 0, payAmount: 125000, evidenceStatus: "SUBMITTED", cashReceiptNo: "147365243" });
   });
 
-  it("rejects a statement already fixed to a tax invoice", async () => {
-    findUnique.mockResolvedValue(row("PAPER_TAX_INVOICE", "CASH_RECEIPT"));
-    await expect(submitCashReceipt(input)).rejects.toThrow("FLOW_MISMATCH");
+  it("accepts a rejected paper-invoice statement after HQ switched the installer to cash receipts", async () => {
+    findUnique.mockResolvedValue(row("PAPER_TAX_INVOICE", "CASH_RECEIPT", "REJECTED"));
+    await submitCashReceipt(input);
+    const data = update.mock.calls[0][0].data;
+    expect(data).toMatchObject({ taxDocType: "CASH_RECEIPT", vatAmount: 0, payAmount: 125000, invoiceIssueDate: null });
+  });
+
+  it("does not touch a statement that is already submitted", async () => {
+    findUnique.mockResolvedValue(row("PAPER_TAX_INVOICE", "CASH_RECEIPT", "SUBMITTED"));
+    await expect(submitCashReceipt(input)).rejects.toThrow();
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("rejects when the installer's type is a tax invoice", async () => {

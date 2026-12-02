@@ -383,11 +383,27 @@ function tryDecrypt(value: string | null | undefined): string | null {
   }
 }
 
+/**
+ * 정산서에 적용할 증빙 종류.
+ * 아직 안 냈거나 반려된(지급 전) 정산서는 지금 정산 정보의 종류를 따른다 — 기사가 종류를 잘못 골랐다가
+ * 본사가 정산 정보를 고치면 바로 반영되도록. 제출·확인·지급된 정산서는 그때 고정된 종류를 쓴다.
+ */
+export function effectiveDocType(
+  row: { taxDocType: string | null; paidAt: Date | null; evidenceStatus: string },
+  infoType: string | null | undefined,
+): TaxDocType | null {
+  const open = !row.paidAt && (row.evidenceStatus === "PENDING" || row.evidenceStatus === "REJECTED");
+  const t = open ? (infoType ?? row.taxDocType) : (row.taxDocType ?? infoType);
+  return (t ?? null) as TaxDocType | null;
+}
+
 async function toView(row: StatementRow, withPhotos: boolean, now = new Date()): Promise<StatementView> {
   const info = row.installer.settlementInfo;
-  const taxDocType = (row.taxDocType ?? info?.taxDocType ?? null) as TaxDocType | null;
+  const taxDocType = effectiveDocType(row, info?.taxDocType);
   const flow = flowOf(taxDocType);
   const computed = computeAmounts(row.baseAmount, flow);
+  // 종류가 바뀔 수 있는 정산서는 저장된 금액 대신 지금 종류로 다시 계산한다.
+  const amountsFixed = taxDocType === row.taxDocType;
   const photos = withPhotos ? await getCompletionPhotoSignedUrls(row.evidencePhotoPaths) : [];
   const deadline = invoiceDeadlineOf(row.createdAt);
   const payYm = payYmOf(row.createdAt, row.evidenceSubmittedAt, now);
@@ -401,8 +417,8 @@ async function toView(row: StatementRow, withPhotos: boolean, now = new Date()):
     baseAmount: row.baseAmount,
     taxDocType,
     flow,
-    vatAmount: row.vatAmount ?? computed.vatAmount,
-    payAmount: row.payAmount ?? computed.payAmount,
+    vatAmount: amountsFixed ? (row.vatAmount ?? computed.vatAmount) : computed.vatAmount,
+    payAmount: amountsFixed ? (row.payAmount ?? computed.payAmount) : computed.payAmount,
     evidenceStatus: row.evidenceStatus as EvidenceStatus,
     evidencePhotoUrls: photos.map((p) => p.url),
     invoiceIssueDate: row.invoiceIssueDate,
@@ -521,7 +537,7 @@ async function loadOwnStatement(installerId: string, statementId: string) {
     include: { installer: { select: { settlementInfo: { select: { taxDocType: true } } } } },
   });
   if (!row || row.installerId !== installerId) throw new StatementError("NOT_FOUND");
-  const taxDocType = row.taxDocType ?? row.installer.settlementInfo?.taxDocType ?? null;
+  const taxDocType = effectiveDocType(row, row.installer.settlementInfo?.taxDocType);
   return { row, taxDocType, flow: flowOf(taxDocType) };
 }
 
@@ -561,6 +577,8 @@ export async function submitTaxInvoiceEvidence(input: {
       evidenceStatus: "SUBMITTED",
       evidencePhotoPaths: input.photoPaths,
       invoiceIssueDate: input.issueDate,
+      cashReceiptNo: null,
+      cashReceiptDate: null,
       evidenceSubmittedAt: new Date(),
       evidenceRejectReason: null,
       evidenceReviewedAt: null,
@@ -578,11 +596,8 @@ export async function submitCashReceipt(input: {
   photoPaths: string[];
 }): Promise<void> {
   const { row, flow } = await loadOwnStatement(input.installerId, input.statementId);
-  // 정산서의 증빙 종류는 첫 진행 때 고정된다. 영수증을 먼저 내는 지금 순서에서는 아직 비어 있을 수 있다
-  // (정산 정보의 현금영수증을 따른다). 이미 다른 종류로 고정됐으면 막는다.
-  if (flow !== "CASH" || (row.taxDocType !== null && row.taxDocType !== "CASH_RECEIPT")) {
-    throw new StatementError("FLOW_MISMATCH");
-  }
+  // 대기·반려 정산서는 지금 정산 정보의 종류를 따른다(effectiveDocType). 현금영수증이 아니면 막는다.
+  if (flow !== "CASH") throw new StatementError("FLOW_MISMATCH");
   if (row.paidAt) throw new StatementError("ALREADY_PAID");
   if (row.evidenceStatus !== "PENDING" && row.evidenceStatus !== "REJECTED") throw new StatementError("NOT_SUBMITTABLE");
   const receiptNo = input.receiptNo.replace(/[^\dA-Za-z]/g, "");
@@ -602,6 +617,7 @@ export async function submitCashReceipt(input: {
       evidenceStatus: "SUBMITTED",
       cashReceiptNo: receiptNo,
       cashReceiptDate: input.receiptDate,
+      invoiceIssueDate: null,
       evidencePhotoPaths: input.photoPaths,
       evidenceSubmittedAt: new Date(),
       evidenceRejectReason: null,

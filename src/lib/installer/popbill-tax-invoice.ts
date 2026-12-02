@@ -16,6 +16,7 @@ import {
 } from "@/lib/popbill/client";
 import {
   computeAmounts,
+  effectiveDocType,
   flowOf,
   formatYm,
   getHqInvoiceInfo,
@@ -204,7 +205,7 @@ async function loadIssuable(installerId: string, statementId: string) {
   if (!row || row.installerId !== installerId) throw new PopbillTaxInvoiceError("NOT_FOUND");
   const info = row.installer.settlementInfo;
   if (!info || info.status !== "APPROVED") throw new PopbillTaxInvoiceError("SETTLEMENT_INFO_NOT_APPROVED");
-  const taxDocType = row.taxDocType ?? info.taxDocType ?? null;
+  const taxDocType = effectiveDocType(row, info.taxDocType);
   // 세금계산서 기사면 정산 정보가 전자·종이 어느 쪽이든 앱에서 전자로 발행할 수 있다.
   if (flowOf(taxDocType) !== "TAX") throw new PopbillTaxInvoiceError("FLOW_MISMATCH");
   if (row.paidAt) throw new PopbillTaxInvoiceError("ALREADY_PAID");

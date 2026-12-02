@@ -7,6 +7,7 @@ import { isPopbillTaxInvoiceEnabled } from "@/lib/installer/popbill-tax-invoice"
 import {
   INVOICE_DEADLINE_DAY,
   formatYm,
+  effectiveDocType,
   flowOf,
   invoiceDeadlineOf,
   isSettlementLaunched,
@@ -74,7 +75,7 @@ export async function sendInvoiceDeadlineReminders(now = new Date()): Promise<Re
   });
   const byInstaller = new Map<string, { yms: Set<string>; count: number; rejected: boolean; cashOnly: boolean }>();
   for (const r of rows) {
-    const flow = flowOf(r.taxDocType ?? r.installer.settlementInfo?.taxDocType);
+    const flow = flowOf(effectiveDocType({ ...r, paidAt: null }, r.installer.settlementInfo?.taxDocType));
     if (!flow) continue;
     if (invoiceDeadlineOf(r.createdAt).date !== deadlineDate) continue;
     const cur = byInstaller.get(r.installerId) ?? { yms: new Set<string>(), count: 0, rejected: false, cashOnly: true };
