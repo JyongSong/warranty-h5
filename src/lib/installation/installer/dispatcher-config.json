@@ -7,6 +7,10 @@
     "key": "installation.dispatcher.shadowMode",
     "description": "자동 배정 시범(그림자) 모드. true 면 기사 후보만 계산·기록하고 배정 요청은 보내지 않는다 — 관리자가 직접 배정한다"
   },
+  "appFirstExemptPhones": {
+    "key": "installation.dispatcher.appFirstExemptPhones",
+    "description": "앱 우선 배정에서 앱 설치 기사로 보는 예외 기사 전화번호 (아이폰이라 앱을 못 까는 기사 등)"
+  },
   "lockTtlMs": {
     "key": "installation.dispatcher.lockTtlMs",
     "description": "설치 dispatcher 실행 lock 유지 시간(ms)",

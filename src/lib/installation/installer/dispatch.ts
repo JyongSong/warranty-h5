@@ -22,6 +22,7 @@ import {
 import { getSmsLinkBaseUrl } from "@/lib/installation/notifications/sms-link-base-url";
 import { shouldRouteToPartner } from "@/lib/installation/partner/routing";
 import { rankInstallersByDistance } from "@/lib/installation/installer/distance-ranking";
+import { preferAppInstallers } from "@/lib/installation/installer/app-priority";
 import {
   SHADOW_DISPATCH_ISSUE_TYPE,
   isDispatchShadowModeEnabled,
@@ -1248,6 +1249,7 @@ async function recordCandidateRun(
               ? `${(candidate.distanceMeters / 1000).toFixed(1)}km${candidate.distanceSource === "STRAIGHT" ? "(직선)" : ""}`
               : null,
             `월 ${candidate.monthlyDispatchCount ?? 0}건`,
+            candidate.hasApp === false ? "앱 없음" : null,
           ]
             .filter(Boolean)
             .join(" / "),
@@ -1269,10 +1271,19 @@ async function selectDispatchCandidates(
   | { mode: "REGION"; candidates: DispatchCandidate[]; excludedCount: 0 }
 > {
   const ranked = await rankInstallersByDistance(installAddress, installers);
+  // 앱 우선: 조건에 맞는 앱 기사가 있으면 그중에서 먼저 고르고, 없을 때만 앱 없는 기사에게 간다.
   if (ranked.status === "OK") {
-    return { mode: "DISTANCE", candidates: ranked.candidates, excludedCount: ranked.excludedCount };
+    return {
+      mode: "DISTANCE",
+      candidates: preferAppInstallers(ranked.candidates, "DISTANCE"),
+      excludedCount: ranked.excludedCount,
+    };
   }
-  return { mode: "REGION", candidates: findBestMatchingInstallers(installAddress, installers), excludedCount: 0 };
+  return {
+    mode: "REGION",
+    candidates: preferAppInstallers(findBestMatchingInstallers(installAddress, installers), "REGION"),
+    excludedCount: 0,
+  };
 }
 
 type DispatchCandidate = DispatchCandidateInstaller & {

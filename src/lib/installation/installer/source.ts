@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import type { InstallationOrderInstaller } from "@/lib/installation/installer/matcher";
+import { normalizePhoneList } from "@/lib/installation/installer/app-priority";
+import dispatcherConfig from "@/lib/installation/installer/dispatcher-config.json";
 
 export type InstallerSourceClient = {
   installer: {
@@ -7,6 +9,9 @@ export type InstallerSourceClient = {
   };
   installationInstallerAssignmentAttempt?: {
     findMany: (args: unknown) => Promise<unknown[]>;
+  };
+  backofficeSetting?: {
+    findUnique: (args: unknown) => Promise<{ value: string } | null>;
   };
 };
 
@@ -37,6 +42,8 @@ export type DispatchCandidateInstaller = InstallationOrderInstaller & {
   monthlyDispatchCount: number;
   lastRequestedAt: Date | null;
   active: boolean;
+  /** 기사 앱 설치(기기 등록) 여부. 앱 우선 예외 설정에 든 기사도 true. 알 수 없으면 undefined (순서에 영향 없음) */
+  hasApp?: boolean;
 };
 
 type ListDispatchCandidateInstallersOptions = {
@@ -78,6 +85,7 @@ type InstallerRow = {
   monthlyDispatchCount?: number;
   lastRequestedAt?: Date | null;
   active?: boolean;
+  devices?: Array<{ id: string }>;
 };
 
 type InstallerLastRequestRow = {
@@ -111,15 +119,25 @@ export async function listDispatchCandidateInstallers(
       hasAqaraHubInventory: true,
       monthlyDispatchCount: true,
       active: true,
+      devices: { select: { id: true }, take: 1 },
     },
   });
 
   const installerRows = installers as InstallerRow[];
   const installerIds = installerRows.map((installer) => installer.id);
-  const [lastRequestedAtByInstallerId, monthlyCountByInstallerId] = await Promise.all([
+  const [lastRequestedAtByInstallerId, monthlyCountByInstallerId, appExemptPhones] = await Promise.all([
     listLastRequestedAtByInstallerId(installerIds, client),
     listMonthlyAssignmentCountByInstallerId(installerIds, client, options.now ?? new Date()),
+    loadAppFirstExemptPhones(client),
   ]);
+  const hasAppById = new Map(
+    installerRows.map((installer) => [
+      installer.id,
+      installer.devices === undefined
+        ? undefined
+        : installer.devices.length > 0 || appExemptPhones.has(installer.phone.replace(/\D/g, "")),
+    ]),
+  );
 
   return installerRows
     .map(toDispatchCandidateInstaller)
@@ -132,6 +150,7 @@ export async function listDispatchCandidateInstallers(
         lastRequestedAtByInstallerId.get(installer.businessNumber) ??
         installer.lastRequestedAt ??
         null,
+      hasApp: hasAppById.get(installer.businessNumber),
     }))
     .filter((installer) =>
       canSupportAqaraAppCapability(
@@ -139,6 +158,15 @@ export async function listDispatchCandidateInstallers(
         options.requiredAqaraAppCapability ?? "NONE",
       ),
     );
+}
+
+async function loadAppFirstExemptPhones(client: InstallerSourceClient) {
+  if (!client.backofficeSetting) return new Set<string>();
+  const row = await client.backofficeSetting.findUnique({
+    where: { key: dispatcherConfig.appFirstExemptPhones.key },
+    select: { value: true },
+  });
+  return normalizePhoneList(row?.value);
 }
 
 export async function listReviewInstallersById(
