@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import type { MonthPreviewRow, StatementView } from "@/lib/installation/settlement/statements";
 import type { PopbillPointsSummary } from "@/lib/installation/settlement/popbill-admin";
 import { TAX_DOC_TYPE_LABEL } from "@/lib/installer/settlement-info-shared";
+import { statementStage } from "@/lib/installation/settlement/statement-stage";
 import {
   cancelStatementAction,
   getPopbillChargeUrlAction,
@@ -48,37 +49,6 @@ function errText(code?: string): string {
   return ERR[code] ?? code;
 }
 
-/** 정산서 하나의 진행 단계(화면 표시용) */
-function stage(s: StatementView): { text: string; cls: string } {
-  if (!s.flow) return { text: "증빙 종류 미선택", cls: "bg-zinc-100 text-zinc-600" };
-  if (s.flow === "TAX") {
-    if (s.paidAt) return { text: "지급 완료", cls: "bg-emerald-100 text-emerald-800" };
-    if (s.ntsSendState === "FAILED") return { text: "국세청 전송 실패", cls: "bg-red-100 text-red-700" };
-    if (s.evidenceStatus === "CONFIRMED" && s.payDeferred) {
-      return { text: `기한 후 제출 · ${Number(s.payYm.slice(5))}월 지급`, cls: "bg-amber-100 text-amber-800" };
-    }
-    if (s.evidenceStatus === "CONFIRMED") {
-      return { text: s.ntsConfirmNum ? "지급 대기 · 앱 발행" : "지급 대기", cls: "bg-blue-100 text-blue-800" };
-    }
-    if (s.evidenceStatus === "SUBMITTED") return { text: "계산서 확인 필요", cls: "bg-amber-100 text-amber-800" };
-    if (s.evidenceStatus === "REJECTED") return { text: "계산서 반려", cls: "bg-red-100 text-red-700" };
-    return { text: "계산서 대기", cls: "bg-zinc-100 text-zinc-600" };
-  }
-  // 현금영수증: 세금계산서와 같은 순서(영수증 → 확인 → 지급)
-  if (s.paidAt) {
-    // 2026-12 전 방식(지급 뒤 영수증)으로 지급된 건
-    if (s.evidenceStatus === "CONFIRMED") return { text: "지급 완료", cls: "bg-emerald-100 text-emerald-800" };
-    if (s.evidenceStatus === "SUBMITTED") return { text: "영수증 확인 필요", cls: "bg-amber-100 text-amber-800" };
-    return { text: "지급 완료 · 영수증 대기", cls: "bg-red-100 text-red-700" };
-  }
-  if (s.evidenceStatus === "CONFIRMED" && s.payDeferred) {
-    return { text: `기한 후 제출 · ${Number(s.payYm.slice(5))}월 지급`, cls: "bg-amber-100 text-amber-800" };
-  }
-  if (s.evidenceStatus === "CONFIRMED") return { text: "지급 대기", cls: "bg-blue-100 text-blue-800" };
-  if (s.evidenceStatus === "SUBMITTED") return { text: "영수증 확인 필요", cls: "bg-amber-100 text-amber-800" };
-  if (s.evidenceStatus === "REJECTED") return { text: "영수증 반려", cls: "bg-red-100 text-red-700" };
-  return { text: "영수증 대기", cls: "bg-zinc-100 text-zinc-600" };
-}
 
 /** payBlockReason 과 같은 규칙(서버가 다시 확인한다) */
 // 서버의 payBlockReason 과 같은 규칙
@@ -180,7 +150,7 @@ export default function StatementsTab({
         {issued ? (
           <div className="flex flex-wrap gap-2">
             <a className={secondaryBtn} href={`/api/settlement/statements/export?ym=${ym}`}>
-              이체용 엑셀 ({totals.payableCount}건)
+              엑셀로 받기
             </a>
           </div>
         ) : null}
@@ -343,7 +313,7 @@ export default function StatementsTab({
                 </thead>
                 <tbody>
                   {statements.map((s) => {
-                    const st = stage(s);
+                    const st = statementStage(s);
                     const canPay = payable(s);
                     return (
                       <FragmentRow
