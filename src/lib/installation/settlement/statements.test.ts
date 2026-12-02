@@ -5,7 +5,7 @@ vi.mock("@/lib/installer/settlement-notify", () => ({ notifyInstallerSettlement:
 vi.mock("@/lib/installer/storage", () => ({}));
 vi.mock("@/lib/backoffice/system-settings", () => ({ SYSTEM_SETTING_KEYS: {}, getSystemSettingValue: async () => null, isSystemSettingEnabled: async () => false }));
 
-import { computeAmounts, flowOf, invoiceDeadlineOf, payBlockReason, payYmOf, ymBounds } from "./statements";
+import { computeAmounts, effectiveDocType, flowOf, invoiceDeadlineOf, payBlockReason, payYmOf, ymBounds } from "./statements";
 
 describe("computeAmounts", () => {
   it("adds 10% VAT (floored) for tax invoices", () => {
@@ -76,5 +76,18 @@ describe("invoice deadline (1일 발행 → 5일 기한 → 그 달 중 지급)"
     const created = kst("2026-12-01T10:00:00");
     expect(payYmOf(created, null, kst("2026-12-03T09:00:00"))).toBe("2026-12");
     expect(payYmOf(created, null, kst("2026-12-07T09:00:00"))).toBe("2027-01");
+  });
+});
+
+describe("effectiveDocType", () => {
+  const r = (taxDocType: string | null, evidenceStatus: string, paidAt: Date | null = null) => ({ taxDocType, evidenceStatus, paidAt });
+  it("open statements follow the current settlement info", () => {
+    expect(effectiveDocType(r("PAPER_TAX_INVOICE", "REJECTED"), "CASH_RECEIPT")).toBe("CASH_RECEIPT");
+    expect(effectiveDocType(r(null, "PENDING"), "E_TAX_INVOICE")).toBe("E_TAX_INVOICE");
+  });
+  it("submitted, confirmed or paid statements keep their fixed type", () => {
+    expect(effectiveDocType(r("PAPER_TAX_INVOICE", "SUBMITTED"), "CASH_RECEIPT")).toBe("PAPER_TAX_INVOICE");
+    expect(effectiveDocType(r("PAPER_TAX_INVOICE", "CONFIRMED"), "CASH_RECEIPT")).toBe("PAPER_TAX_INVOICE");
+    expect(effectiveDocType(r("CASH_RECEIPT", "PENDING", new Date()), "E_TAX_INVOICE")).toBe("CASH_RECEIPT");
   });
 });
