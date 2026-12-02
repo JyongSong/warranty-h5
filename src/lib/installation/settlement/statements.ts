@@ -345,6 +345,10 @@ export type StatementView = {
   paidAt: string | null;
   /** 기사 정산 정보 상태: 없음이면 null */
   infoStatus: string | null;
+  businessNumber: string | null;
+  businessName: string | null;
+  representativeName: string | null;
+  invoiceEmail: string | null;
   bankName: string | null;
   accountNumber: string | null;
   accountHolder: string | null;
@@ -364,6 +368,10 @@ async function loadStatements(where: Prisma.SettlementStatementWhereInput) {
             select: {
               taxDocType: true,
               status: true,
+              businessNumber: true,
+              businessName: true,
+              representativeName: true,
+              invoiceEmail: true,
               bankName: true,
               accountNumberEncrypted: true,
               accountHolder: true,
@@ -437,6 +445,10 @@ async function toView(row: StatementRow, withPhotos: boolean, now = new Date()):
     popbillHistory: Array.isArray(row.popbillHistory) ? (row.popbillHistory as StatementView["popbillHistory"]) : [],
     paidAt: row.paidAt?.toISOString() ?? null,
     infoStatus: info?.status ?? null,
+    businessNumber: info?.businessNumber ?? null,
+    businessName: info?.businessName ?? null,
+    representativeName: info?.representativeName ?? null,
+    invoiceEmail: info?.invoiceEmail ?? null,
     bankName: info?.bankName ?? null,
     accountNumber: info ? tryDecrypt(info.accountNumberEncrypted) : null,
     accountHolder: info?.accountHolder ?? null,

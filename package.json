@@ -33,6 +33,7 @@
     "@zxing/browser": "^0.2.0",
     "@zxing/library": "^0.22.0",
     "csv-parse": "^6.1.0",
+    "exceljs": "^4.4.0",
     "firebase-admin": "^14.2.0",
     "mssql": "^12.5.4",
     "next": "16.1.6",
@@ -41,6 +42,7 @@
     "prisma": "^7.4.2",
     "react": "19.2.3",
     "react-dom": "19.2.3",
+    "sharp": "^0.34.5",
     "solapi": "^6.0.1",
     "tesseract.js": "^7.0.0",
     "xlsx": "^0.18.5"
