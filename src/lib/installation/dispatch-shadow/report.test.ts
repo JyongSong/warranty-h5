@@ -209,6 +209,7 @@ describe("dispatch shadow report", () => {
       assignment_id: "a-1",
       installer_id: "installer-2",
       matched_suggestion: false,
+      candidate_rank: 2,
       mismatch_reason: "CUSTOMER_REQUEST",
       mismatch_reason_label: "고객 지정·요청",
       manual_note: "고객이 이 기사 원함",
@@ -221,6 +222,8 @@ describe("dispatch shadow report", () => {
     const order2 = result.orders.find((row) => row.order_id === "order-2")!;
     expect(order2.simulation.suggested).toBeNull();
     expect(order2.human?.matched_suggestion).toBeNull();
+    // 후보 명단에 없는 기사를 고르면 null
+    expect(order2.human?.candidate_rank).toBeNull();
     expect(order2.final.agent_proxy).toBe(true);
     expect(result.summary).toEqual({
       simulated_orders: 2,
