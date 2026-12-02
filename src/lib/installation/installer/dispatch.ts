@@ -213,7 +213,10 @@ export async function dispatchReadyInstallationOrders({
   for (const order of orders as ReadyOrder[]) {
     // 협력사(PL) 대상 건은 assignReadyOrdersToPartner 가 먼저 가져간다. 그 단계가
     // 실패했거나 협력사가 꺼져 있어도 자사 도어락 기사에게 보내지 않는다.
-    if (!orderId && shouldRouteToPartner({ memo: order.source?.memo, partnerRouting: order.partnerRouting })) {
+    // 고객 입력 직후처럼 orderId 로 바로 부를 때도 같다 — 예전에는 이 경우를 건너뛰어,
+    // 도어락 없는 PL 건이 「품목 요구사항 미확인」 예외로 막혀 협력사 자동 배정을 못 탔다.
+    // 다음 cron(5분 이내)의 협력사 단계가 가져간다. 자사 기사로 보내려면 partnerRouting=INHOUSE.
+    if (shouldRouteToPartner({ memo: order.source?.memo, partnerRouting: order.partnerRouting })) {
       skippedCount += 1;
       continue;
     }

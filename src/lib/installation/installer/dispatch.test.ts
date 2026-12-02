@@ -1039,6 +1039,50 @@ describe("dispatchReadyInstallationOrders", () => {
     expect(createCandidateRun.mock.calls.at(-1)?.[0].data.reasonCode).toBeNull();
   });
 
+  it("leaves a partner (PL) order to the partner step even when dispatched right after customer submit", async () => {
+    findManyOrders.mockResolvedValue([
+      {
+        id: "order-pl",
+        partnerRouting: null,
+        source: { memo: "용역 출장비 x1 / 용역 커튼레일 설치비 x3", addressEncrypted: null },
+        activeCustomerRequestId: "request-1",
+        customerRequests: [
+          { id: "request-1", installAddressEncrypted: "서울 강서구 화곡로63가길 71", installDate: "2026-06-20" },
+        ],
+      },
+    ]);
+
+    const result = await dispatchReadyInstallationOrders({ orderId: "order-pl", limit: 1, shadowMode: false });
+
+    expect(result).toEqual({ dispatchedCount: 0, skippedCount: 1, failedCount: 0 });
+    // 「품목 요구사항 미확인」 예외를 열면 협력사 단계가 이 주문을 못 가져간다
+    expect(createIssue).not.toHaveBeenCalled();
+    expect(createCandidateRun).not.toHaveBeenCalled();
+    expect(findManyInstallers).not.toHaveBeenCalled();
+  });
+
+  it("dispatches a partner-item order to in-house installers when an admin forced INHOUSE", async () => {
+    findManyOrders.mockResolvedValue([
+      {
+        id: "order-pl",
+        partnerRouting: "INHOUSE",
+        source: { memo: "용역 커튼레일 설치비 x1", addressEncrypted: null },
+        activeCustomerRequestId: "request-1",
+        customerRequests: [
+          { id: "request-1", installAddressEncrypted: "서울 강서구 화곡로63가길 71", installDate: "2026-06-20" },
+        ],
+      },
+    ]);
+    findUniqueOrder.mockResolvedValue({ id: "order-pl", status: "READY_FOR_CANDIDATE_SELECTION" });
+    createIssue.mockResolvedValue({ id: "issue-1" });
+    createStatusEvent.mockResolvedValue({ id: "event-1" });
+
+    await dispatchReadyInstallationOrders({ orderId: "order-pl", limit: 1, shadowMode: false });
+
+    // 막지 않고 자사 배정 흐름으로 들어간다 (이 메모는 도어락 품목이 없어 요구사항 미확인으로 끝난다)
+    expect(createCandidateRun.mock.calls.at(-1)?.[0].data.reasonCode).toBe("ORDER_PRODUCT_REQUIREMENT_UNMAPPED");
+  });
+
   it("records the would-be installer and hands the order to an admin in shadow mode", async () => {
     const now = new Date("2026-06-11T01:00:00.000Z");
     getInstallerDistances.mockResolvedValueOnce({
