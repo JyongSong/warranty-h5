@@ -480,6 +480,9 @@ export default function CompleteClient({
                 이 주문과 관련해 본사에 청구할 다른 금액이 있으면 입력해 주세요. 본사 확인 후 승인되면 정산
                 금액에 포함되어 지급됩니다.
               </div>
+              <div style={{ ...helpText, color: "#b45309", fontWeight: 700 }}>
+                현장 상황에 따라 보강판, 부자재 또는 부가 작업 필요시 추가 요금은 고객님께 청구하세요.
+              </div>
               <MoneyInput value={extraClaimAmount} onChange={setExtraClaimAmount} placeholder="청구 금액" />
               {hasExtraClaim ? (
                 <>
