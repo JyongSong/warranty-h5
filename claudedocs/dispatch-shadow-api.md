@@ -95,6 +95,7 @@
         "assignment_source": "MANUAL_DIRECT",   // MANUAL_DIRECT | ADMIN_RETRY（管理员按「再找候选人」）| AUTO
         "installer_id": "…", "installer_name": "…", "installer_branch": "…",
         "matched_suggestion": false,      // 系统没有推荐时为 null
+        "candidate_rank": 2,              // 人工选的技师在这次影子计算「全部候选」里的名次(1起)；不在候选名单里为 null
         "mismatch_reason": "CUSTOMER_REQUEST",
         "mismatch_reason_label": "고객 지정·요청",
         "manual_note": "고객이 이 기사 원함",   // 管理员填的备注

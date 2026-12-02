@@ -12,6 +12,8 @@ export const SYSTEM_SETTING_KEYS = {
   installationDispatcherEnabled: "installation.dispatcher.enabled",
   // 자동 배정 시범 기간 스위치. 켜면 cron 이 후보만 계산·기록하고 배정 요청은 보내지 않는다.
   installationDispatcherShadowMode: "installation.dispatcher.shadowMode",
+  // 앱 우선 배정 예외(앱 설치 기사로 본다). 아이폰이라 앱을 못 까는 기사 등.
+  installationDispatcherAppFirstExemptPhones: "installation.dispatcher.appFirstExemptPhones",
   installationDispatcherLockTtlMs: "installation.dispatcher.lockTtlMs",
   installationDispatcherLimitProcessInstallationOrders:
     "installation.dispatcher.limit.processInstallationOrders",
@@ -158,6 +160,13 @@ const SYSTEM_SETTING_SPECS = ([
     type: "boolean" as const,
     defaultValue: "false",
     validationHint: "true 또는 false",
+  },
+  {
+    key: SYSTEM_SETTING_KEYS.installationDispatcherAppFirstExemptPhones,
+    description: dispatcherConfig.appFirstExemptPhones.description,
+    type: "phoneList" as const,
+    defaultValue: "",
+    validationHint: "전화번호. 여러 번호는 콤마, 세미콜론, 줄바꿈으로 구분",
   },
   {
     key: dispatcherConfig.customerInputRequestMode.key,

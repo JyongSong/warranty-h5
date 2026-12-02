@@ -298,6 +298,8 @@ export async function fetchDispatchShadowComparison({ from, to }: ComparisonRang
             installer_branch: human.installer.branch,
             // 추천 기사와 같은지. 추천이 없던 주문은 null.
             matched_suggestion: suggestedId ? human.installerId === suggestedId : null,
+            // 사람이 고른 기사가 이번 시범 계산의 전체 후보 중 몇 번째였는지 (1부터). 후보에 없으면 null.
+            candidate_rank: run.candidates.find((candidate) => candidate.installerId === human.installerId)?.rank ?? null,
             mismatch_reason: mismatchReason,
             mismatch_reason_label: mismatchReason ? SHADOW_MISMATCH_REASONS[mismatchReason] : null,
             manual_note: snapshot.manualReason ?? null,
