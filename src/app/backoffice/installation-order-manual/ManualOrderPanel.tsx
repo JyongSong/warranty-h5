@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import Script from "next/script";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ADMIN_ORDER_ITEM_CUSTOM,
   ADMIN_ORDER_ITEM_NAME_MAX,
@@ -15,6 +15,22 @@ import { createManualOrderAction } from "./actions";
 
 // ERP·CJ 어디에도 없는 예외 건을 관리자가 직접 접수한다.
 // 접수하면 고객 입력 문자 없이 곧바로 기사 배정 단계로 들어간다.
+// 최고 관리자는 「이미 설치 완료된 건」으로 접수할 수 있다: 이전 방식으로 배정해 설치가 끝난 건을
+// 고른 기사가 설치일에 완료한 것으로 바로 「설치 완료」로 만들고 정산 금액을 확정한다.
+
+export type BackfillInstallerOption = {
+  id: string;
+  name: string;
+  phone: string;
+  branch: string | null;
+  active: boolean;
+};
+
+const CAPABILITY_OPTIONS = [
+  { value: "NONE", label: "연동 없음" },
+  { value: "DOORLOCK_AND_APP", label: "도어락 + 앱" },
+  { value: "DOORLOCK_AND_APP_AND_HUB", label: "도어락 + 앱 + 허브" },
+];
 
 const TIME_SLOTS = ["오전 09:00 - 12:00", "오후 12:00 - 15:00", "오후 15:00 - 18:00", "상담 후 조율"];
 
@@ -40,6 +56,12 @@ const ERROR_MESSAGES: Record<string, string> = {
   INSTALL_ITEM_QUANTITY_INVALID: `수량은 1~${ADMIN_ORDER_ITEM_QUANTITY_MAX} 사이로 입력해 주세요.`,
   NOTE_TOO_LONG: "메모는 1000자 이내로 입력해 주세요.",
   MANUAL_ORDER_CREATE_FAILED: "접수에 실패했습니다. 잠시 후 다시 시도해 주세요.",
+  BACKFILL_INSTALL_DATE_FUTURE: "이미 설치가 끝난 건은 오늘 이후 날짜를 넣을 수 없습니다.",
+  BACKFILL_INSTALLER_REQUIRED: "설치한 기사를 골라 주세요.",
+  BACKFILL_INSTALLER_NOT_FOUND: "기사를 찾지 못했습니다. 다시 골라 주세요.",
+  BACKFILL_CAPABILITY_INVALID: "연동 수준을 골라 주세요.",
+  BACKFILL_EXTRA_AMOUNT_INVALID: "기타 금액은 0 이상의 숫자로 입력해 주세요.",
+  BACKFILL_EXTRA_REASON_TOO_LONG: "기타 금액 사유는 200자 이내로 적어 주세요.",
 };
 
 type DaumPostcode = new (opts: { oncomplete: (data: { address: string }) => void }) => { open: () => void };
@@ -65,7 +87,14 @@ function newItemRow(): ItemRow {
   };
 }
 
-export default function ManualOrderPanel({ initialOrderNumber }: { initialOrderNumber: string }) {
+export default function ManualOrderPanel({
+  initialOrderNumber,
+  backfillInstallers,
+}: {
+  initialOrderNumber: string;
+  /** 최고 관리자에게만 넘어온다. null 이면 「이미 설치 완료된 건」을 보여 주지 않는다. */
+  backfillInstallers: BackfillInstallerOption[] | null;
+}) {
   // 미리 채운 순번. 관리자가 바꾸지 않았으면 접수 때 겹쳐도 서버가 다음 순번으로 넘긴다.
   const [suggestedOrderNumber, setSuggestedOrderNumber] = useState(initialOrderNumber);
   const [orderNumber, setOrderNumber] = useState(initialOrderNumber);
@@ -79,7 +108,31 @@ export default function ManualOrderPanel({ initialOrderNumber }: { initialOrderN
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [created, setCreated] = useState<{ id: string; orderNumber: string } | null>(null);
+  const [created, setCreated] = useState<{
+    id: string;
+    orderNumber: string;
+    settlementTotal: number | null;
+  } | null>(null);
+  const [backfill, setBackfill] = useState(false);
+  const [installerQuery, setInstallerQuery] = useState("");
+  const [installerId, setInstallerId] = useState("");
+  const [capability, setCapability] = useState("");
+  const [extraAmount, setExtraAmount] = useState("");
+  const [extraReason, setExtraReason] = useState("");
+
+  const filteredInstallers = useMemo(() => {
+    if (!backfillInstallers) return [];
+    const query = installerQuery.trim().replace(/-/g, "");
+    if (!query) return backfillInstallers;
+    return backfillInstallers.filter(
+      (installer) =>
+        installer.id === installerId ||
+        installer.name.includes(query) ||
+        (installer.branch ?? "").includes(query) ||
+        installer.phone.replace(/\D/g, "").includes(query),
+    );
+  }, [backfillInstallers, installerQuery, installerId]);
+  const selectedInstaller = backfillInstallers?.find((installer) => installer.id === installerId) ?? null;
 
   function reset() {
     setOrderNumber(suggestedOrderNumber);
@@ -92,6 +145,9 @@ export default function ManualOrderPanel({ initialOrderNumber }: { initialOrderN
     setItems([newItemRow()]);
     setNote("");
     setError(null);
+    // 같은 기사의 건을 이어서 넣는 경우가 많아 기사·연동 수준은 남기고 금액만 비운다.
+    setExtraAmount("");
+    setExtraReason("");
   }
 
   function openPostcode() {
@@ -113,8 +169,29 @@ export default function ManualOrderPanel({ initialOrderNumber }: { initialOrderN
       setError(ERROR_MESSAGES.INSTALL_DATE_INVALID);
       return;
     }
+    const extra = extraAmount.trim() === "" ? 0 : Number(extraAmount.replace(/,/g, ""));
+    if (backfill) {
+      if (!selectedInstaller) {
+        setError(ERROR_MESSAGES.BACKFILL_INSTALLER_REQUIRED);
+        return;
+      }
+      if (!capability) {
+        setError(ERROR_MESSAGES.BACKFILL_CAPABILITY_INVALID);
+        return;
+      }
+      if (!Number.isInteger(extra) || extra < 0) {
+        setError(ERROR_MESSAGES.BACKFILL_EXTRA_AMOUNT_INVALID);
+        return;
+      }
+    }
+    const capabilityLabel = CAPABILITY_OPTIONS.find((option) => option.value === capability)?.label ?? "";
     const confirmed = window.confirm(
-      `${name.trim() || "고객"} 님 주문을 접수할까요?\n고객 입력 문자 없이 바로 기사 배정 단계로 들어갑니다.`,
+      backfill && selectedInstaller
+        ? `${name.trim() || "고객"} 님 건을 이미 설치 완료된 건으로 접수할까요?\n\n` +
+            `기사: ${selectedInstaller.name}\n설치일: ${installDate} (이 날짜의 달에 정산)\n연동 수준: ${capabilityLabel}` +
+            (extra > 0 ? `\n기타 금액: ${extra.toLocaleString("ko-KR")}원` : "") +
+            `\n\n배정 없이 바로 「설치 완료」가 되고 정산 금액이 확정됩니다. 고객·기사에게 문자는 가지 않습니다.`
+        : `${name.trim() || "고객"} 님 주문을 접수할까요?\n고객 입력 문자 없이 바로 기사 배정 단계로 들어갑니다.`,
     );
     if (!confirmed) return;
 
@@ -135,12 +212,24 @@ export default function ManualOrderPanel({ initialOrderNumber }: { initialOrderN
           quantity: Number(item.quantity),
         })),
         note,
+        backfill: backfill
+          ? {
+              installerId,
+              achievedAqaraAppCapability: capability,
+              extraAmount: extra,
+              extraReason,
+            }
+          : null,
       });
       if (!result.ok) {
         setError(ERROR_MESSAGES[result.error] ?? `접수하지 못했습니다. (${result.error})`);
         return;
       }
-      setCreated({ id: result.installationOrderId, orderNumber: result.orderNumber });
+      setCreated({
+        id: result.installationOrderId,
+        orderNumber: result.orderNumber,
+        settlementTotal: result.settlementTotal,
+      });
       reset();
       setSuggestedOrderNumber(result.nextOrderNumber);
       setOrderNumber(result.nextOrderNumber);
@@ -161,7 +250,10 @@ export default function ManualOrderPanel({ initialOrderNumber }: { initialOrderN
 
       {created ? (
         <p className="mt-3 rounded-md bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700">
-          {created.orderNumber} 접수했습니다.{" "}
+          {created.orderNumber} 접수했습니다.
+          {created.settlementTotal !== null
+            ? ` 설치 완료 처리, 정산 금액 ${created.settlementTotal.toLocaleString("ko-KR")}원.`
+            : ""}{" "}
           <Link href={`/backoffice/installations/${created.id}`} className="underline">
             설치 건 보기
           </Link>
@@ -169,6 +261,88 @@ export default function ManualOrderPanel({ initialOrderNumber }: { initialOrderN
       ) : null}
 
       <div className="mt-4 grid gap-3">
+        {backfillInstallers ? (
+          <div className={`rounded-md border p-3 ${backfill ? "border-amber-300 bg-amber-50" : "border-zinc-200"}`}>
+            <label className="flex items-center gap-2 text-sm font-bold text-zinc-800">
+              <input type="checkbox" checked={backfill} onChange={(event) => setBackfill(event.target.checked)} />
+              이미 설치 완료된 건 (이전 방식으로 배정한 건 정산용)
+            </label>
+            <p className="mt-1 text-xs text-zinc-500">
+              배정 없이 고른 기사가 설치일에 완료한 것으로 바로 「설치 완료」가 되고 정산 금액이 확정됩니다.
+              금액은 기사 요율로 계산하고, 차액은 기타 금액으로 더합니다. 최고 관리자만 보입니다.
+            </p>
+            {backfill ? (
+              <div className="mt-3 grid gap-3">
+                <div className="grid gap-1">
+                  <span className={labelClass}>설치한 기사</span>
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      value={installerQuery}
+                      onChange={(event) => setInstallerQuery(event.target.value)}
+                      placeholder="이름·소속·전화번호로 찾기"
+                      aria-label="기사 찾기"
+                      className={`${inputClass} w-48`}
+                    />
+                    <select
+                      value={installerId}
+                      onChange={(event) => setInstallerId(event.target.value)}
+                      aria-label="설치한 기사"
+                      className={`${inputClass} min-w-64 flex-1`}
+                    >
+                      <option value="">기사 선택 ({filteredInstallers.length}명)</option>
+                      {filteredInstallers.map((installer) => (
+                        <option key={installer.id} value={installer.id}>
+                          {installer.name}
+                          {installer.branch ? ` · ${installer.branch}` : ""} · {installer.phone}
+                          {installer.active ? "" : " (비활성)"}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="grid gap-1">
+                    <span className={labelClass}>연동 수준 (연동비 계산)</span>
+                    <select
+                      value={capability}
+                      onChange={(event) => setCapability(event.target.value)}
+                      className={inputClass}
+                    >
+                      <option value="">선택</option>
+                      {CAPABILITY_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="grid gap-1">
+                    <span className={labelClass}>기타 금액 (원, 차액이 있을 때만)</span>
+                    <input
+                      value={extraAmount}
+                      onChange={(event) => setExtraAmount(event.target.value)}
+                      inputMode="numeric"
+                      placeholder="0"
+                      className={inputClass}
+                    />
+                  </label>
+                </div>
+                {extraAmount.trim() && extraAmount.trim() !== "0" ? (
+                  <label className="grid gap-1">
+                    <span className={labelClass}>기타 금액 사유 (비우면 「이전 방식 배정 건 차액」)</span>
+                    <input
+                      value={extraReason}
+                      onChange={(event) => setExtraReason(event.target.value)}
+                      maxLength={200}
+                      className={inputClass}
+                    />
+                  </label>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
         <label className="grid gap-1">
           <span className={labelClass}>주문번호 (자동으로 채워지며 바꿀 수 있습니다)</span>
           <input
@@ -190,7 +364,7 @@ export default function ManualOrderPanel({ initialOrderNumber }: { initialOrderN
               value={phone}
               onChange={(event) => setPhone(event.target.value)}
               inputMode="tel"
-              placeholder="010-0000-0000"
+              placeholder={backfill ? "010-0000-0000 (안심번호도 가능)" : "010-0000-0000"}
               className={inputClass}
             />
           </label>
@@ -226,7 +400,7 @@ export default function ManualOrderPanel({ initialOrderNumber }: { initialOrderN
 
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="grid gap-1">
-            <span className={labelClass}>설치일</span>
+            <span className={labelClass}>{backfill ? "실제 설치일 (이 달에 정산)" : "설치일"}</span>
             <input
               type="date"
               value={installDate}
@@ -319,7 +493,7 @@ export default function ManualOrderPanel({ initialOrderNumber }: { initialOrderN
         {error ? <p className="text-sm font-semibold text-rose-700">{error}</p> : null}
         <div className="flex gap-2">
           <button type="button" disabled={busy} onClick={submit} className={getBackofficeButtonClass("primary")}>
-            {busy ? "접수 중…" : "접수"}
+            {busy ? "접수 중…" : backfill ? "설치 완료로 접수" : "접수"}
           </button>
           <button
             type="button"

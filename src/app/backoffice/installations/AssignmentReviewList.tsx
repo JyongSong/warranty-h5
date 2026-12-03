@@ -583,6 +583,7 @@ function formatAssignmentSource(value: string | null | undefined) {
     ADMIN_RETRY: "관리자 재시도",
     AUTO: "자동 배정",
     MANUAL_DIRECT: "관리자 직접 지정",
+    BACKFILL: "이전 방식 이관",
   };
   if (!value) return "-";
   return sourceLabels[value] ?? value;

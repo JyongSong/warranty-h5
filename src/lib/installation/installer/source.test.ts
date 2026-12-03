@@ -86,12 +86,14 @@ describe("installation installer source", () => {
         status: { in: ["WAITING_INSTALLER_RESPONSE", "SYSTEM_SMS_RETRY_PENDING", "INSTALLER_ACCEPTED", "ADMIN_COMPLETED"] },
         // 2026-06-01 00:00 KST
         createdAt: { gte: new Date("2026-05-31T15:00:00.000Z") },
+        assignmentSource: { not: "BACKFILL" },
       },
       select: { installerId: true, installationOrderId: true },
     });
     expect(findManyAssignments).toHaveBeenCalledWith({
       where: {
         installerId: { in: ["installer-1"] },
+        assignmentSource: { not: "BACKFILL" },
       },
       orderBy: { createdAt: "desc" },
       distinct: ["installerId"],

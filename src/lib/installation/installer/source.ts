@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import type { InstallationOrderInstaller } from "@/lib/installation/installer/matcher";
 import { normalizePhoneList } from "@/lib/installation/installer/app-priority";
 import dispatcherConfig from "@/lib/installation/installer/dispatcher-config.json";
+import { BACKFILL_ASSIGNMENT_SOURCE } from "@/lib/installation/installer/assignment-source";
 
 export type InstallerSourceClient = {
   installer: {
@@ -271,9 +272,11 @@ async function listLastRequestedAtByInstallerId(
 
   // 출처(자동·관리자 직접·재실행)를 가리지 않는다. 시범 기간처럼 관리자가 직접 배정할 때도
   // 「오래전에 요청받은 기사 먼저」 순서가 실제 요청 이력을 따라가야 한다.
+  // 이전 방식 배정 건을 옮겨 온 기록(BACKFILL)은 실제로 요청한 게 아니라서 뺀다.
   const rows = await client.installationInstallerAssignmentAttempt.findMany({
     where: {
       installerId: { in: installerIds },
+      assignmentSource: { not: BACKFILL_ASSIGNMENT_SOURCE },
     },
     orderBy: { createdAt: "desc" },
     distinct: ["installerId"],
@@ -308,6 +311,8 @@ async function listMonthlyAssignmentCountByInstallerId(
       installerId: { in: installerIds },
       status: { in: [...MONTHLY_COUNTED_ASSIGNMENT_STATUSES] },
       createdAt: { gte: getKstMonthStart(now) },
+      // 이전 방식 배정 건을 옮겨 온 기록은 이번 달 배정이 아니다.
+      assignmentSource: { not: BACKFILL_ASSIGNMENT_SOURCE },
     },
     select: { installerId: true, installationOrderId: true },
   })) as Array<{ installerId: string; installationOrderId: string }>;
