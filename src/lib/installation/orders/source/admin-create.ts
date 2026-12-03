@@ -7,6 +7,8 @@ import { isInstallDateWithinDispatchWindow } from "@/lib/installation/customer/v
 import { hashInstallationCustomerToken } from "@/lib/installation/customer/token";
 import { INSTALLATION_ORDER_STATUSES } from "@/lib/installation/orders/status";
 import { dispatchReadyInstallationOrders } from "@/lib/installation/installer/dispatch";
+import { createInstallSettlementSnapshot } from "@/lib/installation/settlement/snapshot";
+import { BACKFILL_ASSIGNMENT_SOURCE } from "@/lib/installation/installer/assignment-source";
 import {
   AdminOrderItemsError,
   buildAdminOrderItemsMemo,
@@ -20,6 +22,13 @@ import {
 // 그 뒤 배정·수락·완공·정산은 다른 주문과 같은 경로를 탄다.
 
 export const ADMIN_MANUAL_CHANNEL = "MANUAL";
+
+export const BACKFILL_CAPABILITIES = ["NONE", "DOORLOCK_AND_APP", "DOORLOCK_AND_APP_AND_HUB"] as const;
+export type BackfillCapability = (typeof BACKFILL_CAPABILITIES)[number];
+
+const EXTRA_AMOUNT_MAX = 10_000_000;
+const EXTRA_REASON_MAX = 200;
+const DEFAULT_EXTRA_REASON = "이전 방식 배정 건 차액";
 
 const CUSTOMER_NAME_MAX = 30;
 const NOTE_MAX = 1000;
@@ -43,6 +52,17 @@ export type CreateAdminManualOrderInput = {
    * 오류 대신 다음 순번으로 접수한다. 관리자가 직접 고친 번호가 겹치면 오류로 돌려준다.
    */
   orderNumberAuto?: boolean;
+  /**
+   * 이미 설치가 끝난 건(이전 방식 배정). 있으면 배정을 건너뛰고 이 기사가 설치일에 완료한 것으로
+   * 바로 「설치 완료」로 만들고 정산 금액을 확정한다. 최고 관리자만 쓴다(권한은 호출하는 쪽에서 본다).
+   */
+  backfill?: {
+    installerId: string;
+    achievedAqaraAppCapability: string;
+    /** 기타 금액(원). 요율로 계산한 금액과 실제 지급액의 차이를 더한다. 0 이상. */
+    extraAmount?: number | null;
+    extraReason?: string | null;
+  } | null;
   now?: Date;
 };
 
@@ -69,8 +89,11 @@ export function normalizeAdminManualOrderInput(input: CreateAdminManualOrderInpu
     throw new AdminManualOrderError("CUSTOMER_PHONE_INVALID");
   }
   // 기사가 며칠 뒤 거는 번호라 만료되는 안심번호는 받지 않는다(고객 입력과 같은 기준).
-  if (isSafeVirtualNumber(customerPhone)) throw new AdminManualOrderError("CUSTOMER_PHONE_IS_SAFE_NUMBER");
-  if (!isKoreanMobileNumber(customerPhone)) throw new AdminManualOrderError("CUSTOMER_PHONE_NOT_MOBILE");
+  // 이미 설치가 끝난 건은 아무도 걸지 않으므로 ERP 에 남은 안심번호도 그대로 받는다.
+  if (!input.backfill) {
+    if (isSafeVirtualNumber(customerPhone)) throw new AdminManualOrderError("CUSTOMER_PHONE_IS_SAFE_NUMBER");
+    if (!isKoreanMobileNumber(customerPhone)) throw new AdminManualOrderError("CUSTOMER_PHONE_NOT_MOBILE");
+  }
 
   const installAddress = input.installAddress.trim();
   const installAddressDetail = input.installAddressDetail?.trim() || null;
@@ -83,6 +106,10 @@ export function normalizeAdminManualOrderInput(input: CreateAdminManualOrderInpu
   const installDate = input.installDate.trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(installDate) || Number.isNaN(Date.parse(`${installDate}T00:00:00Z`))) {
     throw new AdminManualOrderError("INSTALL_DATE_INVALID");
+  }
+  // 이미 끝난 건이라 미래 날짜는 받지 않는다. 이 날짜가 정산 월이 된다.
+  if (input.backfill && installDate > getKstYmdDashed(input.now ?? new Date())) {
+    throw new AdminManualOrderError("BACKFILL_INSTALL_DATE_FUTURE");
   }
 
   let memo: string;
@@ -107,6 +134,30 @@ export function normalizeAdminManualOrderInput(input: CreateAdminManualOrderInpu
     installTimeSlot: input.installTimeSlot?.trim() || null,
     memo,
     note,
+    backfill: normalizeBackfill(input.backfill),
+  };
+}
+
+function normalizeBackfill(backfill: CreateAdminManualOrderInput["backfill"]) {
+  if (!backfill) return null;
+  const installerId = backfill.installerId?.trim() ?? "";
+  if (!installerId) throw new AdminManualOrderError("BACKFILL_INSTALLER_REQUIRED");
+  if (!(BACKFILL_CAPABILITIES as readonly string[]).includes(backfill.achievedAqaraAppCapability)) {
+    throw new AdminManualOrderError("BACKFILL_CAPABILITY_INVALID");
+  }
+  const extraAmount = backfill.extraAmount ?? 0;
+  if (!Number.isInteger(extraAmount) || extraAmount < 0 || extraAmount > EXTRA_AMOUNT_MAX) {
+    throw new AdminManualOrderError("BACKFILL_EXTRA_AMOUNT_INVALID");
+  }
+  const extraReason = backfill.extraReason?.trim() || null;
+  if (extraReason && extraReason.length > EXTRA_REASON_MAX) {
+    throw new AdminManualOrderError("BACKFILL_EXTRA_REASON_TOO_LONG");
+  }
+  return {
+    installerId,
+    achievedAqaraAppCapability: backfill.achievedAqaraAppCapability as BackfillCapability,
+    extraAmount: extraAmount > 0 ? extraAmount : null,
+    extraReason: extraAmount > 0 ? extraReason ?? DEFAULT_EXTRA_REASON : null,
   };
 }
 
@@ -118,11 +169,16 @@ export async function createAdminManualOrder(input: CreateAdminManualOrderInput)
   const fullAddress = [normalized.installAddress, normalized.installAddressDetail].filter(Boolean).join(" ");
   const nameHash = hmacPii(normalizeNameForHash(normalized.customerName));
   const phoneHash = hmacPii(normalized.customerPhone);
+  const backfill = normalized.backfill;
+  if (backfill) {
+    const installer = await prisma.installer.findUnique({ where: { id: backfill.installerId }, select: { id: true } });
+    if (!installer) throw new AdminManualOrderError("BACKFILL_INSTALLER_NOT_FOUND");
+  }
 
   // 주문번호는 기본이 날짜별 순번이다(MANUAL-20261118-0001). source_key 는 MANUAL:<주문번호> 로
   // 두어 같은 번호의 동시 접수를 유일 제약으로 막는다. 자동 순번이 겹치면 다음 번호로 다시 시도한다.
   const autoNumber = !requestedOrderNumber || input.orderNumberAuto === true;
-  let created: { installationOrderId: string; orderNumber: string } | null = null;
+  let created: { installationOrderId: string; orderNumber: string; settlementTotal: number | null } | null = null;
   for (let attempt = 0; !created; attempt += 1) {
     const orderNumber =
       attempt === 0 && requestedOrderNumber ? requestedOrderNumber : await nextManualOrderNumber(todayYmd);
@@ -163,8 +219,11 @@ export async function createAdminManualOrder(input: CreateAdminManualOrderInput)
       const order = await tx.installationOrder.create({
         data: {
           sourceId: source.id,
-          status: INSTALLATION_ORDER_STATUSES.READY_FOR_CANDIDATE_SELECTION,
+          status: backfill
+            ? INSTALLATION_ORDER_STATUSES.COMPLETED
+            : INSTALLATION_ORDER_STATUSES.READY_FOR_CANDIDATE_SELECTION,
           statusChangedAt: now,
+          ...(backfill ? { currentInstallerId: backfill.installerId } : {}),
         },
         select: { id: true },
       });
@@ -200,6 +259,15 @@ export async function createAdminManualOrder(input: CreateAdminManualOrderInput)
         data: { activeCustomerRequestId: request.id },
       });
 
+      if (backfill) {
+        return createBackfillCompletion(tx, {
+          orderId: order.id,
+          customerRequestId: request.id,
+          orderNumber,
+          sourceKey,
+        });
+      }
+
       await tx.installationOrderStatusEvent.create({
         data: {
           installationOrderId: order.id,
@@ -214,13 +282,85 @@ export async function createAdminManualOrder(input: CreateAdminManualOrderInput)
         },
       });
 
-      return { installationOrderId: order.id, orderNumber };
+      return { installationOrderId: order.id, orderNumber, settlementTotal: null };
     });
+  }
+
+  // 이미 설치가 끝난 건: 배정(수락) → 완료 등록 → 본사 승인 을 한 번에 기록하고 정산 금액을 확정한다.
+  // 승인 화면과 같은 정산 계산(createInstallSettlementSnapshot)을 쓴다. 고객·기사에게 문자/알림은 보내지 않는다.
+  async function createBackfillCompletion(
+    tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+    ids: { orderId: string; customerRequestId: string; orderNumber: string; sourceKey: string },
+  ) {
+    if (!backfill) throw new Error("BACKFILL_MISSING");
+    // 설치일 정오(KST). 정산 월·완료일이 이 날짜를 따른다.
+    const installEndAt = new Date(`${normalized.installDate}T12:00:00+09:00`);
+
+    const assignment = await tx.installationInstallerAssignmentAttempt.create({
+      data: {
+        installationOrderId: ids.orderId,
+        customerRequestId: ids.customerRequestId,
+        installerId: backfill.installerId,
+        assignmentNumber: 1,
+        assignmentSource: BACKFILL_ASSIGNMENT_SOURCE,
+        status: "ADMIN_COMPLETED",
+        acceptedAt: installEndAt,
+        createdByAdminId: input.adminId,
+        approvedByAdminId: input.adminId,
+      },
+      select: { id: true },
+    });
+
+    await tx.installationCompletion.create({
+      data: {
+        installationOrderId: ids.orderId,
+        submittedInstallerId: backfill.installerId,
+        submittedAt: now,
+        achievedAqaraAppCapability: backfill.achievedAqaraAppCapability,
+        extraClaimAmount: backfill.extraAmount,
+        extraClaimReason: backfill.extraReason,
+        installEndAt,
+        photoPaths: [],
+        reviewStatus: "APPROVED",
+        reviewedByAdminId: input.adminId,
+        reviewedAt: now,
+      },
+    });
+
+    await createInstallSettlementSnapshot(tx, { orderId: ids.orderId, adminId: input.adminId });
+
+    await tx.installationOrderStatusEvent.create({
+      data: {
+        installationOrderId: ids.orderId,
+        fromStatus: null,
+        toStatus: INSTALLATION_ORDER_STATUSES.COMPLETED,
+        eventType: "ADMIN_BACKFILL_COMPLETED",
+        actorType: "ADMIN",
+        actorId: input.adminId,
+        reason: "ADMIN_BACKFILL_COMPLETED_ORDER",
+        metadata: {
+          customerRequestId: ids.customerRequestId,
+          channel: ADMIN_MANUAL_CHANNEL,
+          sourceKey: ids.sourceKey,
+          orderNumber: ids.orderNumber,
+          assignmentId: assignment.id,
+          installerId: backfill.installerId,
+          installDate: normalized.installDate,
+        },
+        createdAt: now,
+      },
+    });
+
+    const line = await tx.settlementLine.findUnique({
+      where: { sourceType_sourceOrderId: { sourceType: "INSTALL", sourceOrderId: ids.orderId } },
+      select: { totalAmount: true },
+    });
+    return { installationOrderId: ids.orderId, orderNumber: ids.orderNumber, settlementTotal: line?.totalAmount ?? null };
   }
 
   // 다른 주문과 같은 조건으로 바로 배정을 시도한다. 실패해도 접수는 끝났으므로
   // 오류로 돌려주지 않는다 — 배정 크론이 다시 집어간다.
-  if (isInstallDateWithinDispatchWindow(normalized.installDate, now)) {
+  if (!backfill && isInstallDateWithinDispatchWindow(normalized.installDate, now)) {
     try {
       await dispatchReadyInstallationOrders({ now, limit: 1, orderId: created.installationOrderId });
     } catch (error) {
@@ -264,6 +404,11 @@ async function isOrderNumberTaken(orderNumber: string) {
 
 function isUniqueViolation(error: unknown) {
   return typeof error === "object" && error !== null && "code" in error && error.code === "P2002";
+}
+
+function getKstYmdDashed(now: Date) {
+  const compact = getKstYmdCompact(now);
+  return `${compact.slice(0, 4)}-${compact.slice(4, 6)}-${compact.slice(6, 8)}`;
 }
 
 function getKstYmdCompact(now: Date) {
