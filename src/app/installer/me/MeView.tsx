@@ -42,12 +42,12 @@ export default function MeView({ name, phone, branch, region, settlement }: MeVi
         {settlement ? (
           <Section title="정산">
             <ListLink href="/installer/me/settlement-info">
-              <span>정산 정보 등록</span>
+              <span>정산 정보 등록 (필수)</span>
               <Badge b={settlement.infoBadge} />
             </ListLink>
             {settlement.popbillBadge ? (
               <ListLink href="/installer/me/tax-invoice" topBorder>
-                <span>전자세금계산서 연동</span>
+                <span>전자세금계산서 연동 (선택)</span>
                 <Badge b={settlement.popbillBadge} />
               </ListLink>
             ) : null}
