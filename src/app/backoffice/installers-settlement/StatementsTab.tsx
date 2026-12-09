@@ -10,6 +10,7 @@ import { statementStage } from "@/lib/installation/settlement/statement-stage";
 import {
   cancelStatementAction,
   getPopbillChargeUrlAction,
+  getStatementInvoiceViewUrlAction,
   issueMonthStatementsAction,
   markPaidAction,
   reviewEvidenceAction,
@@ -41,6 +42,8 @@ const ERR: Record<string, string> = {
   HQ_INFO_MISSING: "본사 정보(hq.invoice.*)가 비어 있어 수정세금계산서를 발행할 수 없습니다.",
   POPBILL_NO_MEMBER: "팝빌 회원이 없어 충전 화면을 열 수 없습니다.",
   POPBILL_UNAVAILABLE: "팝빌에 연결하지 못했습니다.",
+  NOT_FOUND: "정산서를 찾지 못했습니다. 새로고침해 주세요.",
+  UNAUTHORIZED: "로그인이 필요합니다.",
 };
 
 function errText(code?: string): string {
@@ -439,6 +442,7 @@ function FragmentRow({
                     <span className="ml-2">
                       <span className="text-zinc-500">국세청 승인번호</span> {s.ntsConfirmNum}{" "}
                       <NtsBadge state={s.ntsSendState} />
+                      <InvoiceViewButton statementId={s.id} />
                     </span>
                   ) : null}
                 </div>
@@ -611,3 +615,31 @@ const navBtn = "h-9 w-9 rounded-md border border-zinc-300 text-lg disabled:opaci
 const primaryBtn = "rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50";
 const secondaryBtn =
   "rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:opacity-50";
+
+/** 앱 발행 세금계산서를 팝빌 보기 화면으로 연다. URL 은 30초만 유효해서 누를 때 받는다. */
+function InvoiceViewButton({ statementId }: { statementId: string }) {
+  const [opening, setOpening] = useState(false);
+  async function open() {
+    setOpening(true);
+    const win = window.open("about:blank", "_blank");
+    const r = await getStatementInvoiceViewUrlAction(statementId);
+    setOpening(false);
+    if (!r.ok) {
+      win?.close();
+      alert(errText(r.error));
+      return;
+    }
+    if (win) win.location.href = r.url;
+    else window.location.href = r.url;
+  }
+  return (
+    <button
+      type="button"
+      className="ml-2 rounded-md border border-zinc-300 bg-white px-2 py-0.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 disabled:opacity-40"
+      disabled={opening}
+      onClick={open}
+    >
+      {opening ? "여는 중…" : "세금계산서 보기"}
+    </button>
+  );
+}

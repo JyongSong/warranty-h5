@@ -17,7 +17,11 @@ import {
   markPaid,
   reviewEvidence,
 } from "@/lib/installation/settlement/statements";
-import { getPopbillChargeUrl, voidStatementInvoice } from "@/lib/installation/settlement/popbill-admin";
+import {
+  getPopbillChargeUrl,
+  getStatementInvoiceViewUrl,
+  voidStatementInvoice,
+} from "@/lib/installation/settlement/popbill-admin";
 
 export type SettlementActionResult = { ok: true } | { ok: false; error: string };
 
@@ -190,6 +194,21 @@ export async function getPopbillChargeUrlAction(): Promise<{ ok: true; url: stri
   } catch (error) {
     if (error instanceof StatementError) return { ok: false, error: error.message };
     console.error("[action/settlement/popbill-charge]", error);
+    return { ok: false, error: "POPBILL_UNAVAILABLE" };
+  }
+}
+
+/** 앱에서 발행한 세금계산서 보기 팝업 URL(30초 유효). 조회라서 읽기 전용 등급도 연다. */
+export async function getStatementInvoiceViewUrlAction(
+  statementId: string,
+): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  const admin = await getCurrentBackofficeUser();
+  if (!admin) return { ok: false, error: "UNAUTHORIZED" };
+  try {
+    return { ok: true, url: await getStatementInvoiceViewUrl(statementId) };
+  } catch (error) {
+    if (error instanceof StatementError) return { ok: false, error: error.message };
+    console.error("[action/settlement/popbill-view]", error);
     return { ok: false, error: "POPBILL_UNAVAILABLE" };
   }
 }
