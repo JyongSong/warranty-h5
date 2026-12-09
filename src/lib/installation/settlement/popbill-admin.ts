@@ -11,6 +11,7 @@ import {
   getInvoiceInfo,
   getInvoiceInfos,
   getPartnerBalance,
+  getInvoiceViewUrl,
   getPartnerChargeUrl,
   isPopbillConfigured,
   registIssue,
@@ -275,6 +276,22 @@ export async function getPopbillPointsSummary(): Promise<PopbillPointsSummary | 
 }
 
 /** 파트너 포인트 충전 팝업 URL(30초 유효) */
+/** 앱에서 발행한 세금계산서 보기 팝업 URL(팝빌, 30초 유효). 공급자(기사) 사업자번호로 연다. */
+export async function getStatementInvoiceViewUrl(statementId: string): Promise<string> {
+  const row = await prisma.settlementStatement.findUnique({
+    where: { id: statementId },
+    select: { popbillMgtKey: true, popbillCorpNum: true },
+  });
+  if (!row) throw new StatementError("NOT_FOUND");
+  if (!row.popbillMgtKey || !row.popbillCorpNum) throw new StatementError("NOT_APP_ISSUED");
+  try {
+    return await getInvoiceViewUrl(row.popbillCorpNum, row.popbillMgtKey);
+  } catch (error) {
+    if (error instanceof PopbillError) throw new StatementError(`POPBILL_FAILED:${error.message}`);
+    throw error;
+  }
+}
+
 export async function getPopbillChargeUrl(): Promise<string> {
   const corpNum = await anyMemberCorpNum();
   if (!corpNum) throw new StatementError("POPBILL_NO_MEMBER");
