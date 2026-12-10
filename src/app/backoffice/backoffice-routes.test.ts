@@ -1864,6 +1864,7 @@ describe("backoffice installation order routes", () => {
         activeAssignmentId: null,
         currentInstallerId: null,
         agentProxy: false,
+        partnerRouting: null,
         partnerStatus: null,
         partnerClaimAmount: null,
         partnerInstallItems: null,
