@@ -17,7 +17,6 @@ import {
 import {
   DEFAULT_PARTNER_CODE,
   PARTNER_ROUTING,
-  PARTNER_SERVICE_ITEM_NAMES,
   PARTNER_STATUSES,
 } from "@/lib/installation/partner/routing";
 
@@ -51,9 +50,10 @@ export type AssignReadyOrdersToPartnerResult = {
 };
 
 /**
- * 고객 입력이 끝난(READY_FOR_CANDIDATE_SELECTION) PL 용역 품목(도어락팀 밖의 설치) 건을 협력사에 넘긴다.
- * 디스패처에서 자사 기사 자동배정보다 먼저 돈다. 자사 배정과 달리 설치 희망일
- * 10일 이내를 기다리지 않는다 — 일정은 협력사가 직접 잡는다.
+ * 고객 입력이 끝난(READY_FOR_CANDIDATE_SELECTION) 건 중 본사가 「PL ENG 로 넘기기」를 미리 눌러 둔
+ * (partnerRouting=PARTNER) 건만 협력사에 넘긴다. 품목으로만 PL 로 판별된 건은 자동으로 넘기지 않는다 —
+ * 본사가 확인하고 상세 화면에서 직접 넘긴다 (자사 기사 자동배정도 타지 않고 기다린다).
+ * 자사 배정과 달리 설치 희망일 10일 이내를 기다리지 않는다 — 일정은 협력사가 직접 잡는다.
  */
 export async function assignReadyOrdersToPartner({
   now = new Date(),
@@ -70,13 +70,7 @@ export async function assignReadyOrdersToPartner({
       partnerId: null,
       hasOpenIssue: false,
       customerRequests: { some: { status: { in: ["SUBMITTED", "FALLBACK_USED"] } } },
-      OR: [
-        { partnerRouting: PARTNER_ROUTING.PARTNER },
-        {
-          partnerRouting: null,
-          source: { OR: PARTNER_SERVICE_ITEM_NAMES.map((name) => ({ memo: { contains: name } })) },
-        },
-      ],
+      partnerRouting: PARTNER_ROUTING.PARTNER,
     },
     orderBy: { statusChangedAt: "asc" },
     take: limit,

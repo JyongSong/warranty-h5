@@ -77,7 +77,7 @@ export default function PartnerAssignmentPanel({
               {data.partnerRouting === "PARTNER"
                 ? "PL ENG 배정 예정 (고객 입력이 끝나면 자동으로 넘어갑니다)"
                 : data.hasPartnerServiceItem
-                  ? "PL ENG 용역 품목(조명·커튼·도어벨 등)이 든 건 — 고객 입력이 끝나면 PL ENG 로 자동 배정됩니다."
+                  ? "PL ENG 용역 품목(조명·커튼·도어벨 등)이 든 건 — 자동 배정되지 않습니다. 확인 후 PL ENG 로 넘겨 주세요."
                   : "자사 기사 배정 건입니다. PL ENG 가 맡아야 하는 건이면 PL ENG 로 넘길 수 있습니다."}
             </p>
           </div>

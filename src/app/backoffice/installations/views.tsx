@@ -14,6 +14,7 @@ import {
 import { listActiveInstallerRequestAssignments } from "@/lib/installation/installer/review";
 import { getInstallOrderAmounts } from "@/lib/installation/settlement/order-amounts";
 import { resolvePartnerInstallItems } from "@/lib/installation/partner/install-items";
+import { shouldRouteToPartner } from "@/lib/installation/partner/routing";
 import {
   countInstallationOrderStatuses,
   listInstallationOrderStatuses,
@@ -136,6 +137,11 @@ export async function InstallationOrderListView({
       status: order.status,
       currentInstallerId: order.currentInstallerId,
       agentProxy: Boolean(order.agentProxy),
+      // 품목상 PL ENG 건인데 아직 안 넘긴 건 — 자동으로 넘어가지 않으니 본사가 직접 넘겨야 한다.
+      partnerHandoffNeeded:
+        !order.partner &&
+        order.status === "READY_FOR_CANDIDATE_SELECTION" &&
+        shouldRouteToPartner({ memo: order.sourceMemo, partnerRouting: order.partnerRouting }),
       partner: order.partner ? { name: order.partner.name, status: order.partnerStatus, claimAmount: order.partnerClaimAmount } : null,
       hasOpenIssue: order.hasOpenIssue,
       issueCodes: order.issues.map((issue) => issue.type),

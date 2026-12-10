@@ -103,7 +103,8 @@ export async function GET(request: Request) {
             limit: config.limits.fallbackCustomerRequests,
           }),
         ),
-        // PL 용역 품목(조명·커튼·도어벨 등) 건은 자사 기사 자동배정보다 먼저 협력사(PL)로 넘긴다.
+        // 본사가 「PL ENG 로 넘기기」를 미리 눌러 둔 건만 고객 입력 후 협력사(PL)로 넘긴다.
+        // 품목으로만 PL 로 판별된 건은 자동으로 넘기지 않는다 (본사가 직접 넘김).
         assignPartnerOrders: await runDispatcherStep("assignPartnerOrders", metrics, () =>
           assignReadyOrdersToPartner({
             baseUrl,

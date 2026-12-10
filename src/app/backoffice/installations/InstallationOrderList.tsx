@@ -55,6 +55,8 @@ export type InstallationOrderListItem = {
   sourceOrderDate: string | null;
   status: string;
   currentInstallerId: string | null;
+  /** 품목상 PL ENG 건인데 아직 넘기지 않음 (자동 배정 안 함, 본사가 직접 넘긴다) */
+  partnerHandoffNeeded?: boolean;
   /** 외부 협력사(PL) 배정 건이면 협력사명과 협력사 진행 상태 */
   partner?: { name: string; status: string | null; claimAmount: number | null } | null;
   /** 총판 대행 건 */
@@ -1429,6 +1431,7 @@ function formatOpenIssueReason(issueCodes: string[]) {
 }
 
 function getNextActionLabel(row: InstallationOrderListItem) {
+  if (row.partnerHandoffNeeded) return "PL ENG 로 넘기기";
   if (row.partner) {
     const partnerLabel = getPartnerNextActionLabel(row);
     if (partnerLabel) return partnerLabel;

@@ -180,6 +180,7 @@ export async function listInstallationOrderStatuses({
       },
       currentInstallerId: true,
       agentProxy: true,
+      partnerRouting: true,
       partnerStatus: true,
       partnerClaimAmount: true,
       partnerInstallItems: true,
