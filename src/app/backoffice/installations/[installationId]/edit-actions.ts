@@ -7,6 +7,10 @@ import {
   AdminCustomerRequestEditError,
   updateCustomerRequestByAdmin,
 } from "@/lib/installation/customer/admin-edit";
+import {
+  AdminOrderSourceEditError,
+  updateInstallationOrderSourceByAdmin,
+} from "@/lib/installation/orders/source/admin-edit";
 import { editApprovedCompletion, revertApprovedCompletion } from "@/lib/installation/completion/admin-edit";
 import { InstallationCompletionError } from "@/lib/installation/completion/service";
 
@@ -54,6 +58,32 @@ export async function updateCustomerRequestByAdminAction(input: {
     if (error instanceof AdminCustomerRequestEditError) return { ok: false, error: error.message };
     console.error("[action/installations/admin-edit-customer-request]", error);
     return { ok: false, error: "CUSTOMER_REQUEST_EDIT_FAILED" };
+  }
+}
+
+export async function updateOrderSourceByAdminAction(input: {
+  orderId: string;
+  customerName: string;
+  customerPhone: string;
+  address: string;
+  reason: string;
+}): Promise<AdminEditActionResult> {
+  const auth = await requireAdmin();
+  if (!auth.ok) return auth;
+
+  try {
+    const result = await updateInstallationOrderSourceByAdmin({ ...input, adminId: auth.adminId });
+    revalidateOrder(input.orderId);
+    return {
+      ok: true,
+      message: result.resolvedPhoneIssue && !result.hasOpenIssue
+        ? "수정했습니다. 전화번호 형식 오류 예외를 닫았습니다. 고객 입력 문자는 자동 발송 때 나가며, 바로 보내려면 상태 액션의 「문자 발송」을 누르세요."
+        : "수정했습니다.",
+    };
+  } catch (error) {
+    if (error instanceof AdminOrderSourceEditError) return { ok: false, error: error.message };
+    console.error("[action/installations/admin-edit-order-source]", error);
+    return { ok: false, error: "ORDER_SOURCE_EDIT_FAILED" };
   }
 }
 
