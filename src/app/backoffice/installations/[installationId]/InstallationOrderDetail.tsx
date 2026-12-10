@@ -29,6 +29,7 @@ import {
   sendCustomerInputSmsForInstallationOrdersAction,
   switchInstallationOrderToManualRequiredAction,
 } from "../actions";
+import OrderSourceEditForm from "./OrderSourceEditForm";
 
 export type InstallationOrderDetailItem = {
   id: string;
@@ -288,6 +289,8 @@ export default function InstallationOrderDetail({
     { label: "설치 기사 브랜치", value: currentInstallerBranch },
   ];
   const isCjOrder = item.sourceChannel === "CJ";
+  // 고객 입력 문자가 나가기 전에만 원천 고객 정보를 고친다 (lib/installation/orders/source/admin-edit.ts 와 같은 조건).
+  const sourceEditable = item.status === "CUSTOMER_INPUT_SMS_REQUIRED" && !item.activeCustomerRequestId;
   const customerInfoRows = [
     { label: "고객명", value: formatText(item.sourceCustomerName) },
     {
@@ -655,6 +658,18 @@ export default function InstallationOrderDetail({
 
         <Panel title="고객 정보" visible={activeTab === "orderInfo"}>
           <KeyValueRows rows={customerInfoRows} />
+          {sourceEditable ? (
+            <div className="mt-4 border-t border-zinc-100 pt-4">
+              <OrderSourceEditForm
+                orderId={item.id}
+                initial={{
+                  customerName: item.sourceCustomerName,
+                  customerPhone: item.sourcePhone,
+                  address: item.sourceAddress,
+                }}
+              />
+            </div>
+          ) : null}
         </Panel>
 
         <Panel title="주소" visible={activeTab === "orderInfo"}>

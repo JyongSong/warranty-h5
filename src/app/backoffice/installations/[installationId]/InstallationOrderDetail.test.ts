@@ -29,6 +29,10 @@ vi.mock("next/navigation", () => ({
   }),
 }));
 
+vi.mock("./edit-actions", () => ({
+  updateOrderSourceByAdminAction: vi.fn(),
+}));
+
 vi.mock("../distance-actions", () => ({
   getAssignmentDistanceAction: vi.fn(async () => ({ ok: false, error: "DISTANCE_LOOKUP_FAILED" })),
   getOrderInstallerDistancesAction: vi.fn(async () => ({ ok: false, error: "DISTANCE_LOOKUP_FAILED" })),
