@@ -4,14 +4,18 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type {
   AsAdminDetail,
+  AsAgentInfo,
+  AsAssignableInstaller,
   AsInstallerRecommendation,
   AsOriginalInstallRecord,
 } from "@/lib/installation/as/service";
 import type { CompletionPhoto } from "@/lib/installer/storage";
 import OriginalInstallCards from "../OriginalInstallCards";
+import InstallerNameSearch from "../InstallerNameSearch";
 import {
   approveAsCompletionAction,
   assignAsOrderAction,
+  assignAsOrderToAgentAction,
   cancelAsOrderAction,
   lookupOriginalInstallerAction,
   recommendAsInstallersAction,
@@ -31,7 +35,21 @@ const btn = "h-9 rounded-md bg-zinc-900 px-4 text-sm font-semibold text-white di
 const btnSec = "h-9 rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-700";
 const btnDanger = "h-9 rounded-md border border-red-500 bg-white px-3 text-sm font-semibold text-red-600";
 
-export default function AsAdminDetailClient({ detail }: { detail: AsAdminDetail }) {
+const ERROR_TEXT: Record<string, string> = {
+  AGENT_NOT_CONFIGURED: "총판 계정이 설정되지 않았습니다.",
+  AS_ORDER_NOT_ASSIGNABLE: "배정 대기 상태가 아니라 배정할 수 없습니다. 새로고침해 주세요.",
+  INSTALLER_NOT_AVAILABLE: "재직 중인 기사가 아닙니다.",
+};
+
+export default function AsAdminDetailClient({
+  detail,
+  installers,
+  agent,
+}: {
+  detail: AsAdminDetail;
+  installers: AsAssignableInstaller[];
+  agent: AsAgentInfo;
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -106,18 +124,54 @@ export default function AsAdminDetailClient({ detail }: { detail: AsAdminDetail 
         <Row label="주소" value={detail.address ?? "-"} />
         <Row label="주문번호" value={detail.orderNo ?? "-"} />
         {detail.memo ? <Row label="메모" value={detail.memo} /> : null}
-        <Row label="담당 기사" value={detail.installerName ?? "미지정"} />
+        <Row
+          label="담당 기사"
+          value={`${detail.installerName ?? "미지정"}${detail.agentProxy ? " (총판 대행)" : ""}`}
+        />
         {detail.installerRejectReason ? (
           <Row label="기사 거절 사유" value={detail.installerRejectReason} />
         ) : null}
       </div>
 
-      {error ? <div className="mt-3 text-sm text-red-600">{error}</div> : null}
+      {error ? <div className="mt-3 text-sm text-red-600">{ERROR_TEXT[error] ?? error}</div> : null}
 
       {/* Assign panel */}
       {detail.status === "WAITING_ASSIGNMENT" ? (
         <div className="mt-4 rounded-lg border border-zinc-200 bg-zinc-50 p-4">
-          <div className="mb-2 text-sm font-semibold text-zinc-700">기사 지정</div>
+          <div className="mb-2 text-sm font-semibold text-zinc-700">배정</div>
+          <div className="mb-3 rounded-md border border-violet-200 bg-violet-50 p-3">
+            {agent ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm text-violet-900">
+                  총판 <b>{agent.name}</b>
+                  {agent.branch ? ` · ${agent.branch}` : ""}
+                </span>
+                <button
+                  className="h-9 rounded-md bg-violet-700 px-4 text-sm font-semibold text-white disabled:bg-zinc-400"
+                  disabled={busy}
+                  onClick={() => {
+                    if (!window.confirm(`총판 ${agent.name} 에게 대행 배정할까요?`)) return;
+                    run(() => assignAsOrderToAgentAction(detail.id));
+                  }}
+                >
+                  총판 대행 배정
+                </button>
+              </div>
+            ) : (
+              <span className="text-sm text-red-700">총판 계정이 설정되지 않았습니다.</span>
+            )}
+          </div>
+          <div className="mb-2 text-xs font-semibold text-zinc-600">또는 기사 지정</div>
+          <div className="mb-2">
+            <InstallerNameSearch
+              installers={installers}
+              disabled={busy}
+              onSelect={(i) => {
+                if (!window.confirm(`${i.name} 기사에게 배정할까요?`)) return;
+                run(() => assignAsOrderAction(detail.id, i.id));
+              }}
+            />
+          </div>
           <div className="mb-2 flex flex-wrap gap-2">
             <button className={btnSec} disabled={busy} onClick={findOriginal}>
               원 시공 이력 찾기

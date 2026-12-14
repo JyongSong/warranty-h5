@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { requireBackofficeUserPage } from "@/lib/login/backofficeAuth";
-import { getAsOrderForAdmin } from "@/lib/installation/as/service";
+import { getAsOrderForAdmin, listAsAssignOptions } from "@/lib/installation/as/service";
 import AsAdminDetailClient from "./AsAdminDetailClient";
 
 export const dynamic = "force-dynamic";
@@ -15,5 +15,7 @@ export default async function AsAdminDetailPage({
   const detail = await getAsOrderForAdmin(asId);
   if (!detail) notFound();
 
-  return <AsAdminDetailClient detail={detail} />;
+  const { installers, agent } =
+    detail.status === "WAITING_ASSIGNMENT" ? await listAsAssignOptions() : { installers: [], agent: null };
+  return <AsAdminDetailClient detail={detail} installers={installers} agent={agent} />;
 }

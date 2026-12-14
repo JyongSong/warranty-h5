@@ -8,18 +8,41 @@ import {
   lookupOriginalInstallerAction,
   recommendAsInstallersAction,
 } from "../actions";
-import type { AsInstallerRecommendation, AsOriginalInstallRecord } from "@/lib/installation/as/service";
+import type {
+  AsAgentInfo,
+  AsAssignableInstaller,
+  AsInstallerRecommendation,
+  AsOriginalInstallRecord,
+} from "@/lib/installation/as/service";
 import OriginalInstallCards from "../OriginalInstallCards";
+import InstallerNameSearch from "../InstallerNameSearch";
 
 const input = "h-9 w-full rounded-md border border-zinc-300 px-3 text-sm text-zinc-900 outline-none focus:border-zinc-950";
 const label = "text-xs font-semibold text-zinc-600";
 const btnPrimary = "h-9 rounded-md bg-zinc-900 px-4 text-sm font-semibold text-white disabled:bg-zinc-400";
 const btnSecondary = "h-9 rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold text-zinc-700";
 
-type SelectedInstaller = { id: string; name: string; from: "original" | "address" } | null;
+type SelectedInstaller = { id: string; name: string; from: "original" | "address" | "search" } | null;
+type AssignMode = "agent" | "installer" | "later";
 
-export default function AsRegisterClient({ categories }: { categories: AsSymptomCategory[] }) {
+const FROM_LABEL: Record<NonNullable<SelectedInstaller>["from"], string> = {
+  original: "원 시공 이력",
+  address: "주소 추천",
+  search: "이름 검색",
+};
+
+export default function AsRegisterClient({
+  categories,
+  installers,
+  agent,
+}: {
+  categories: AsSymptomCategory[];
+  installers: AsAssignableInstaller[];
+  agent: AsAgentInfo;
+}) {
   const router = useRouter();
+  // 대부분 총판 대행이라 기본값으로 둔다. 총판 계정이 없으면 기사 지정부터.
+  const [mode, setMode] = useState<AssignMode>(agent ? "agent" : "installer");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [address, setAddress] = useState("");
@@ -41,7 +64,7 @@ export default function AsRegisterClient({ categories }: { categories: AsSymptom
     [categories, categoryCode],
   );
 
-  const canSubmit = symptomCode.length > 0 && !busy;
+  const canSubmit = symptomCode.length > 0 && !busy && (mode !== "agent" || agent !== null);
 
   async function findOriginal() {
     setBusy(true);
@@ -94,7 +117,8 @@ export default function AsRegisterClient({ categories }: { categories: AsSymptom
       orderNo,
       memo,
       originalInstallationOrderId,
-      assignInstallerId: selected?.id ?? null,
+      assignToAgent: mode === "agent",
+      assignInstallerId: mode === "installer" ? (selected?.id ?? null) : null,
     });
     setBusy(false);
     if (res.ok) {
@@ -107,7 +131,7 @@ export default function AsRegisterClient({ categories }: { categories: AsSymptom
   return (
     <div className="mx-auto max-w-2xl p-4">
       <h1 className="mb-1 text-lg font-bold text-zinc-900">A/S 등록</h1>
-      <p className="mb-4 text-sm text-zinc-500">고객·증상 정보를 입력하고 기사를 지정합니다.</p>
+      <p className="mb-4 text-sm text-zinc-500">고객·증상 정보를 입력하고 총판 대행 또는 기사에게 보냅니다.</p>
 
       <div className="grid gap-4 rounded-lg border border-zinc-200 bg-white p-4">
         <div className="grid grid-cols-2 gap-3">
@@ -168,60 +192,116 @@ export default function AsRegisterClient({ categories }: { categories: AsSymptom
         </div>
 
         <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3">
-          <div className="mb-2 text-xs font-semibold text-zinc-600">기사 지정</div>
-          <div className="mb-2 flex flex-wrap gap-2">
-            <button type="button" className={btnSecondary} disabled={busy} onClick={findOriginal}>
-              원 시공 이력 찾기 (주문번호·전화·주소·이름)
-            </button>
-            <button type="button" className={btnSecondary} disabled={busy} onClick={recommendByAddress}>
-              주소로 기사 추천
-            </button>
-          </div>
-          {selected ? (
-            <div className="mb-2 rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-              지정됨: <b>{selected.name}</b> ({selected.from === "original" ? "원 시공 이력" : "주소 추천"})
+          <div className="mb-2 text-xs font-semibold text-zinc-600">배정</div>
+          <div className="mb-3 flex flex-wrap gap-2">
+            {(
+              [
+                ["agent", "총판 대행"],
+                ["installer", "기사 지정"],
+                ["later", "나중에 배정"],
+              ] as const
+            ).map(([value, text]) => (
               <button
+                key={value}
                 type="button"
-                className="ml-2 text-xs text-zinc-500 underline"
-                onClick={() => {
-                  setSelected(null);
-                  setOriginalInstallationOrderId(null);
-                }}
+                onClick={() => setMode(value)}
+                className={`h-9 rounded-md px-3 text-sm font-semibold ${
+                  mode === value
+                    ? value === "agent"
+                      ? "bg-violet-700 text-white"
+                      : "bg-zinc-900 text-white"
+                    : "border border-zinc-300 bg-white text-zinc-700"
+                }`}
               >
-                해제
+                {text}
               </button>
-            </div>
-          ) : (
-            <div className="mb-2 text-sm text-zinc-500">미지정 시 접수만 되고 나중에 배정합니다.</div>
-          )}
-          {history.length > 0 ? (
-            <div className="mb-2">
-              <OriginalInstallCards
-                records={history}
-                onSelect={(installer) => setSelected({ ...installer, from: "original" })}
-                onLinkOrder={setOriginalInstallationOrderId}
-              />
-            </div>
+            ))}
+          </div>
+
+          {mode === "agent" ? (
+            agent ? (
+              <div className="rounded-md bg-violet-50 px-3 py-2 text-sm text-violet-900">
+                등록과 함께 총판 <b>{agent.name}</b>
+                {agent.branch ? ` · ${agent.branch}` : ""} 에게 보냅니다. 용역비는 총판이 처리 완료 때 입력합니다.
+              </div>
+            ) : (
+              <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+                총판 계정이 설정되지 않았습니다. 기사 지정이나 나중에 배정을 고르세요.
+              </div>
+            )
           ) : null}
-          {candidates.length > 0 ? (
-            <div className="grid gap-1">
-              {candidates.map((c) => (
-                <button
-                  key={c.installerId}
-                  type="button"
-                  onClick={() => {
-                    setSelected({ id: c.installerId, name: c.name, from: "address" });
+
+          {mode === "later" ? (
+            <div className="text-sm text-zinc-500">접수만 하고, A/S 상세에서 나중에 배정합니다.</div>
+          ) : null}
+
+          {mode === "installer" ? (
+            <>
+              <div className="mb-2 flex flex-wrap gap-2">
+                <button type="button" className={btnSecondary} disabled={busy} onClick={findOriginal}>
+                  원 시공 이력 찾기 (주문번호·전화·주소·이름)
+                </button>
+                <button type="button" className={btnSecondary} disabled={busy} onClick={recommendByAddress}>
+                  주소로 기사 추천
+                </button>
+              </div>
+              <div className="mb-2">
+                <InstallerNameSearch
+                  installers={installers}
+                  disabled={busy}
+                  onSelect={(i) => {
+                    setSelected({ id: i.id, name: i.name, from: "search" });
                     setOriginalInstallationOrderId(null);
                   }}
-                  className="flex items-center justify-between rounded-md border border-zinc-200 bg-white px-3 py-2 text-left text-sm hover:border-zinc-400"
-                >
-                  <span>
-                    {c.name} <span className="text-zinc-400">· {c.region ?? "-"}</span>
-                  </span>
-                  <span className="text-xs text-zinc-400">{c.matchTier ?? ""}</span>
-                </button>
-              ))}
-            </div>
+                />
+              </div>
+              {selected ? (
+                <div className="mb-2 rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+                  지정됨: <b>{selected.name}</b> ({FROM_LABEL[selected.from]})
+                  <button
+                    type="button"
+                    className="ml-2 text-xs text-zinc-500 underline"
+                    onClick={() => {
+                      setSelected(null);
+                      setOriginalInstallationOrderId(null);
+                    }}
+                  >
+                    해제
+                  </button>
+                </div>
+              ) : (
+                <div className="mb-2 text-sm text-zinc-500">미지정 시 접수만 되고 나중에 배정합니다.</div>
+              )}
+              {history.length > 0 ? (
+                <div className="mb-2">
+                  <OriginalInstallCards
+                    records={history}
+                    onSelect={(installer) => setSelected({ ...installer, from: "original" })}
+                    onLinkOrder={setOriginalInstallationOrderId}
+                  />
+                </div>
+              ) : null}
+              {candidates.length > 0 ? (
+                <div className="grid gap-1">
+                  {candidates.map((c) => (
+                    <button
+                      key={c.installerId}
+                      type="button"
+                      onClick={() => {
+                        setSelected({ id: c.installerId, name: c.name, from: "address" });
+                        setOriginalInstallationOrderId(null);
+                      }}
+                      className="flex items-center justify-between rounded-md border border-zinc-200 bg-white px-3 py-2 text-left text-sm hover:border-zinc-400"
+                    >
+                      <span>
+                        {c.name} <span className="text-zinc-400">· {c.region ?? "-"}</span>
+                      </span>
+                      <span className="text-xs text-zinc-400">{c.matchTier ?? ""}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </>
           ) : null}
         </div>
 

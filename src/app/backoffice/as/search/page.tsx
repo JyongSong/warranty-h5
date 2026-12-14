@@ -86,7 +86,14 @@ export default async function AsSearchPage({
                   </td>
                   <td className="p-3 whitespace-nowrap">{it.customerName ?? "-"}</td>
                   <td className="p-3">{it.address ?? "-"}</td>
-                  <td className="p-3 whitespace-nowrap">{it.installerName ?? "-"}</td>
+                  <td className="p-3 whitespace-nowrap">
+                    {it.installerName ?? "-"}
+                    {it.agentProxy ? (
+                      <span className="ml-1.5 rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-semibold text-violet-800">
+                        총판 대행
+                      </span>
+                    ) : null}
+                  </td>
                   <td className="p-3 whitespace-nowrap text-right">
                     {it.serviceFee == null ? (
                       <span className="text-zinc-300">-</span>

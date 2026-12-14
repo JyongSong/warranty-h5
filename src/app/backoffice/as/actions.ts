@@ -6,6 +6,7 @@ import {
   AsOrderError,
   approveAsCompletion,
   assignAsOrderInstaller,
+  assignAsOrderToAgent,
   cancelAsOrder,
   createAsOrder,
   findOriginalInstallsForAs,
@@ -36,6 +37,7 @@ export type CreateAsOrderInput = {
   originalInstallationOrderId?: string | null;
   memo?: string | null;
   assignInstallerId?: string | null;
+  assignToAgent?: boolean;
 };
 
 export async function createAsOrderAction(
@@ -98,6 +100,21 @@ export async function assignAsOrderAction(
   } catch (error) {
     if (error instanceof AsOrderError) return { ok: false, error: error.message };
     console.error("[as/assign]", error);
+    return { ok: false, error: "AS_ASSIGN_FAILED" };
+  }
+}
+
+export async function assignAsOrderToAgentAction(
+  asOrderId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const auth = await requireAsAdmin();
+  if (!auth.ok) return auth;
+  try {
+    await assignAsOrderToAgent({ adminId: auth.admin.id, asOrderId });
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof AsOrderError) return { ok: false, error: error.message };
+    console.error("[as/assign-agent]", error);
     return { ok: false, error: "AS_ASSIGN_FAILED" };
   }
 }

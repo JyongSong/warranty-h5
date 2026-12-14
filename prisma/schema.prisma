@@ -861,6 +861,8 @@ model AsOrder {
   originalInstallationOrderId String?              @map("original_installation_order_id")
   memo                        String?
   // assignment
+  /// 총판 대행으로 보낸 건. 지금 배정 기준이라 기사 거절로 배정 대기에 돌아오거나 일반 기사로 보내면 false.
+  agentProxy                  Boolean              @default(false) @map("agent_proxy")
   currentInstallerId          String?              @map("current_installer_id")
   currentInstaller            Installer?           @relation("AsCurrentInstaller", fields: [currentInstallerId], references: [id], onDelete: SetNull)
   assignedAt                  DateTime?            @map("assigned_at") @db.Timestamptz(6)

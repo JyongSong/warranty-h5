@@ -12,6 +12,7 @@ import { findBestMatchingInstallers } from "@/lib/installation/installer/matcher
 import { listDispatchCandidateInstallers } from "@/lib/installation/installer/source";
 import { createAsSettlementSnapshot } from "@/lib/installation/settlement/snapshot";
 import { sendAssignmentPushToInstaller } from "@/lib/installer/devices";
+import { findAgentInstaller } from "@/lib/installation/installer/manual-operations";
 import { getCompletionPhotoSignedUrls, type CompletionPhoto } from "@/lib/installer/storage";
 import { sendSms } from "@/lib/sms";
 import { getAsSymptomLabel, isValidAsSymptomCode } from "@/lib/installation/as/symptom-codes";
@@ -337,6 +338,38 @@ export async function recommendInstallersForAs(address: string): Promise<AsInsta
   }));
 }
 
+/** 이름 검색으로 아무 기사에게나 보낼 때 쓰는 목록 (재직 중인 기사 전체). */
+export type AsAssignableInstaller = {
+  id: string;
+  name: string;
+  branch: string | null;
+  region: string | null;
+  hasApp: boolean;
+};
+
+export type AsAgentInfo = { name: string; branch: string | null } | null;
+
+export async function listAsAssignOptions(): Promise<{ installers: AsAssignableInstaller[]; agent: AsAgentInfo }> {
+  const [rows, agent] = await Promise.all([
+    prisma.installer.findMany({
+      where: { active: true },
+      orderBy: { name: "asc" },
+      select: { id: true, name: true, branch: true, region: true, devices: { select: { id: true }, take: 1 } },
+    }),
+    findAgentInstaller(),
+  ]);
+  return {
+    installers: rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      branch: r.branch,
+      region: r.region,
+      hasApp: r.devices.length > 0,
+    })),
+    agent: agent ? { name: agent.name, branch: agent.branch } : null,
+  };
+}
+
 // --- Create ---
 export async function createAsOrder(input: {
   adminId: string;
@@ -349,8 +382,13 @@ export async function createAsOrder(input: {
   originalInstallationOrderId?: string | null;
   memo?: string | null;
   assignInstallerId?: string | null;
+  /** 등록과 동시에 총판 대행으로 보낸다. assignInstallerId 보다 우선. */
+  assignToAgent?: boolean;
 }): Promise<{ id: string }> {
   if (!isValidAsSymptomCode(input.symptomCode)) throw new AsOrderError("INVALID_SYMPTOM_CODE");
+  // 총판 계정이 없으면 접수부터 막는다 — 등록만 되고 배정이 빠진 채 남지 않게.
+  const agent = input.assignToAgent ? await findAgentInstaller() : null;
+  if (input.assignToAgent && !agent) throw new AsOrderError("AGENT_NOT_CONFIGURED");
 
   const phone = input.customerPhone ? normalizePhone(input.customerPhone) : "";
   let phoneHash: string | null = null;
@@ -381,7 +419,14 @@ export async function createAsOrder(input: {
     select: { id: true },
   });
 
-  if (input.assignInstallerId) {
+  if (agent) {
+    await assignAsOrderInstaller({
+      adminId: input.adminId,
+      asOrderId: created.id,
+      installerId: agent.id,
+      agentProxy: true,
+    });
+  } else if (input.assignInstallerId) {
     await assignAsOrderInstaller({
       adminId: input.adminId,
       asOrderId: created.id,
@@ -397,7 +442,9 @@ export async function assignAsOrderInstaller(input: {
   adminId: string;
   asOrderId: string;
   installerId: string;
+  agentProxy?: boolean;
 }): Promise<void> {
+  const agentProxy = input.agentProxy === true;
   const installer = await prisma.installer.findUnique({
     where: { id: input.installerId },
     select: { id: true, active: true },
@@ -417,20 +464,33 @@ export async function assignAsOrderInstaller(input: {
         assignedAt: now,
         respondedAt: null,
         installerRejectReason: null,
+        agentProxy,
       },
-      event: { eventType: "ADMIN_ASSIGNED_AS", actorType: "ADMIN", actorId: input.adminId },
+      event: {
+        eventType: "ADMIN_ASSIGNED_AS",
+        actorType: "ADMIN",
+        actorId: input.adminId,
+        ...(agentProxy ? { reason: "총판 대행", metadata: { agentProxy: true } } : {}),
+      },
     });
   });
 
   // Best-effort push (SMS fallback could be added later).
   try {
     await sendAssignmentPushToInstaller(input.installerId, {
-      title: "새 A/S 배정",
+      title: agentProxy ? "[총판 대행] 새 A/S 배정" : "새 A/S 배정",
       body: "앱에서 확인하고 수락/거절해 주세요.",
     });
   } catch (error) {
     console.error("[as/assign-push]", error);
   }
+}
+
+/** 총판 대행 배정: 총판 계정(installers.is_agent, 1명)에 보낸다. 금액 규칙은 일반 A/S 와 같다 (용역비 자기 입력). */
+export async function assignAsOrderToAgent(input: { adminId: string; asOrderId: string }): Promise<void> {
+  const agent = await findAgentInstaller();
+  if (!agent) throw new AsOrderError("AGENT_NOT_CONFIGURED");
+  await assignAsOrderInstaller({ adminId: input.adminId, asOrderId: input.asOrderId, installerId: agent.id, agentProxy: true });
 }
 
 // Installer accept/reject. Reject routes back to admin (WAITING_ASSIGNMENT) and
@@ -461,7 +521,7 @@ export async function respondToAsAssignmentAsInstaller(input: {
       const reason = input.rejectReason?.trim() || null;
       await transitionAsOrderStatus(tx, input.asOrderId, "WAITING_ASSIGNMENT", {
         now,
-        orderData: { currentInstallerId: null, respondedAt: now, installerRejectReason: reason },
+        orderData: { currentInstallerId: null, respondedAt: now, installerRejectReason: reason, agentProxy: false },
         event: {
           eventType: "INSTALLER_REJECTED_AS",
           actorType: "INSTALLER",
@@ -605,6 +665,7 @@ export type AsAdminDetail = {
   orderNo: string | null;
   memo: string | null;
   installerName: string | null;
+  agentProxy: boolean;
   installerRejectReason: string | null;
   resolutionDetail: string | null;
   serviceFee: number | null;
@@ -627,6 +688,7 @@ export async function getAsOrderForAdmin(asOrderId: string): Promise<AsAdminDeta
       addressEncrypted: true,
       orderNo: true,
       memo: true,
+      agentProxy: true,
       installerRejectReason: true,
       resolutionDetail: true,
       serviceFee: true,
@@ -651,6 +713,7 @@ export async function getAsOrderForAdmin(asOrderId: string): Promise<AsAdminDeta
     orderNo: o.orderNo,
     memo: o.memo,
     installerName: o.currentInstaller?.name ?? null,
+    agentProxy: o.agentProxy,
     installerRejectReason: o.installerRejectReason,
     resolutionDetail: o.resolutionDetail,
     serviceFee: o.serviceFee,
@@ -670,6 +733,7 @@ export type AsOrderListItem = {
   customerName: string | null;
   address: string | null;
   installerName: string | null;
+  agentProxy: boolean;
   /** 기사가 등록한 용역비. A/S 정산액은 이 금액 그대로다. */
   serviceFee: number | null;
   createdAt: string;
@@ -687,6 +751,7 @@ export async function listAsOrders(input?: { status?: string }): Promise<AsOrder
       customerNameEncrypted: true,
       addressEncrypted: true,
       serviceFee: true,
+      agentProxy: true,
       createdAt: true,
       currentInstaller: { select: { name: true } },
     },
@@ -699,6 +764,7 @@ export async function listAsOrders(input?: { status?: string }): Promise<AsOrder
     customerName: decryptNullablePii(r.customerNameEncrypted),
     address: decryptNullablePii(r.addressEncrypted),
     installerName: r.currentInstaller?.name ?? null,
+    agentProxy: r.agentProxy,
     serviceFee: r.serviceFee,
     createdAt: r.createdAt.toISOString(),
   }));
