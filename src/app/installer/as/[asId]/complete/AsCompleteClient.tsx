@@ -8,6 +8,7 @@ import { getAsUploadTargetsAction, submitAsCompletionAction } from "./actions";
 import { compressImage } from "@/lib/installer/image";
 import ConfirmAmountDialog from "../../../ConfirmAmountDialog";
 import PhotoPicker from "../../../PhotoPicker";
+import AsMaterialPicker, { type AsMaterialRow } from "./AsMaterialPicker";
 import * as ui from "../../../ui";
 
 let supabaseBrowser: ReturnType<typeof createClient> | null = null;
@@ -26,6 +27,7 @@ const ERR: Record<string, string> = {
   AS_ORDER_NOT_SUBMITTABLE: "완료 등록할 수 없는 상태입니다.",
   RESOLUTION_DETAIL_REQUIRED: "처리 내용을 입력해 주세요.",
   PHOTO_COUNT_INVALID: "사진은 최대 4장입니다.",
+  MATERIALS_INVALID: "AS 자재 수량을 확인해 주세요.",
   PHOTO_MISSING: "사진 업로드가 완료되지 않았습니다. 사진을 다시 첨부해 주세요.",
   UNAUTHORIZED: "로그인이 필요합니다.",
   DEFAULT: "제출에 실패했습니다. 다시 시도해 주세요.",
@@ -42,6 +44,7 @@ export default function AsCompleteClient({
   const [resolutionDetail, setResolutionDetail] = useState("");
   const [serviceFee, setServiceFee] = useState("");
   const [photos, setPhotos] = useState<File[]>([]);
+  const [materials, setMaterials] = useState<AsMaterialRow[]>([{ code: "", qty: 1 }]);
   const [compressing, setCompressing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -87,6 +90,7 @@ export default function AsCompleteClient({
         resolutionDetail,
         serviceFee: fee ? Number(fee) : null,
         photoPaths,
+        materials: materials.filter((m) => m.code),
       });
       if (res.ok) router.push("/installer/as");
       else {
@@ -130,6 +134,8 @@ export default function AsCompleteClient({
             placeholder="예: 30000"
           />
         </div>
+
+        <AsMaterialPicker rows={materials} onChange={setMaterials} />
 
         <PhotoPicker
           label="사진 (선택, 최대 4장)"

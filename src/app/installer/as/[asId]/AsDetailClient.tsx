@@ -10,6 +10,7 @@ import SubmittedPhotos from "../../SubmittedPhotos";
 import { formatKst } from "../../formatKst";
 import * as ui from "../../ui";
 import { AgentProxyBadge, AsAgentProxyNotice } from "../../cards";
+import { formatAsMaterials } from "@/lib/installation/as/materials";
 
 const REJECT_REASONS = ["일정이 맞지 않음", "거리가 멀어 방문이 어려움", "해당 작업 역량 없음", "기타"] as const;
 
@@ -226,6 +227,7 @@ function AsSubmissionCard({ submission }: { submission: AsInstallerSubmission })
         label="용역비"
         value={submission.serviceFee != null ? `${submission.serviceFee.toLocaleString()}원` : "-"}
       />
+      <Row label="AS 자재" value={formatAsMaterials(submission.usedMaterials) ?? "사용 안 함"} />
       <SubmittedPhotos title="처리 사진" photos={submission.photos} />
     </section>
   );

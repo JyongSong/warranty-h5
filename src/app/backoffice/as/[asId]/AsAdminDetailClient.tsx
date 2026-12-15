@@ -12,6 +12,7 @@ import type {
 import type { CompletionPhoto } from "@/lib/installer/storage";
 import OriginalInstallCards from "../OriginalInstallCards";
 import { AS_WARRANTY_LABEL } from "@/lib/installation/as/models";
+import { formatAsMaterials } from "@/lib/installation/as/materials";
 import InstallerNameSearch from "../InstallerNameSearch";
 import {
   approveAsCompletionAction,
@@ -221,6 +222,7 @@ export default function AsAdminDetailClient({
           <div className="mb-2 text-sm font-semibold text-zinc-700">완료 검수</div>
           <Row label="처리 내용" value={detail.resolutionDetail ?? "-"} />
           <Row label="용역비" value={detail.serviceFee != null ? `${detail.serviceFee.toLocaleString()}원` : "-"} />
+          <Row label="AS 자재" value={formatAsMaterials(detail.usedMaterials) ?? "사용 안 함"} />
           {detail.photos.length > 0 ? (
             <PhotoGrid photos={detail.photos} />
           ) : (
@@ -268,6 +270,7 @@ export default function AsAdminDetailClient({
           <div className="mb-2 text-sm font-semibold text-zinc-700">처리 결과</div>
           <Row label="처리 내용" value={detail.resolutionDetail ?? "-"} />
           <Row label="용역비" value={detail.serviceFee != null ? `${detail.serviceFee.toLocaleString()}원` : "-"} />
+          <Row label="AS 자재" value={formatAsMaterials(detail.usedMaterials) ?? "사용 안 함"} />
           {detail.photos.length > 0 ? (
             <PhotoGrid photos={detail.photos} />
           ) : null}
