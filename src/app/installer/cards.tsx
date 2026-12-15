@@ -85,6 +85,17 @@ export function AgentProxyNotice({ baseFee }: { baseFee?: number | null }) {
   );
 }
 
+/** A/S 총판 대행 수락 전 안내. 금액은 일반 A/S 와 같이 처리 완료 때 용역비로 입력한다. */
+export function AsAgentProxyNotice() {
+  return (
+    <div style={agentProxyNotice}>
+      총판 대행 A/S · 현지 기사 섭외 필요
+      <br />
+      용역비는 처리 완료 등록 때 입력
+    </div>
+  );
+}
+
 export function AsSection({ title, items }: { title: string; items: AsInstallerOrderItem[] }) {
   return (
     <section style={{ marginBottom: 20 }}>
@@ -101,7 +112,13 @@ export function AsSection({ title, items }: { title: string; items: AsInstallerO
 export function AsCard({ item }: { item: AsInstallerOrderItem }) {
   return (
     <Link href={`/installer/as/${item.asOrderId}`} style={cardLink}>
-      <div style={{ ...ui.card, ...(item.hqRejectionReason ? { border: "2px solid #ef4444" } : {}) }}>
+      <div
+        style={{
+          ...ui.card,
+          ...(item.agentProxy ? { border: `2px solid ${AGENT_PROXY_COLOR}` } : {}),
+          ...(item.hqRejectionReason ? { border: "2px solid #ef4444" } : {}),
+        }}
+      >
         {item.hqRejectionReason ? (
           <div style={rejectBanner}>
             ⚠ 반려됨 · 재등록 필요
@@ -109,11 +126,15 @@ export function AsCard({ item }: { item: AsInstallerOrderItem }) {
           </div>
         ) : null}
         <div style={cardHeader}>
-          <AsStatusBadge status={item.status} />
+          <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+            <AsStatusBadge status={item.status} />
+            {item.agentProxy ? <AgentProxyBadge /> : null}
+          </span>
           <span style={{ fontSize: 12, color: "#a1a1aa" }}>{item.symptomCode}</span>
         </div>
         <div style={{ ...ui.rowValue, marginBottom: 6 }}>{item.symptomLabel}</div>
         <Row label="주소" value={item.address ?? "-"} />
+        {item.agentProxy && item.status === "PENDING" ? <AsAgentProxyNotice /> : null}
         {item.status === "PENDING" ? (
           <div style={pendingNote}>고객 정보는 수락 후 표시됩니다.</div>
         ) : null}

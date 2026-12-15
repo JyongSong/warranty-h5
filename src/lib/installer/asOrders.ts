@@ -16,6 +16,8 @@ export type AsInstallerOrderItem = {
   customerName: string | null;
   customerPhone: string | null;
   hqRejectionReason?: string | null; // set on ACCEPTED items with an unhandled HQ rejection
+  /** 총판 대행 건 — 현지 기사 섭외가 필요하다. */
+  agentProxy: boolean;
 };
 
 export type AsInstallerOrdersGrouped = {
@@ -34,6 +36,7 @@ const asSelect = {
   addressEncrypted: true,
   reviewStatus: true,
   hqRejectionReason: true,
+  agentProxy: true,
 } as const;
 
 type AsRow = {
@@ -46,6 +49,7 @@ type AsRow = {
   addressEncrypted: string | null;
   reviewStatus: string | null;
   hqRejectionReason: string | null;
+  agentProxy: boolean;
 };
 
 function mapStatus(status: string): AsInstallerStatus {
@@ -68,6 +72,7 @@ function shape(o: AsRow): AsInstallerOrderItem {
     customerName: piiVisible ? decryptNullablePii(o.customerNameEncrypted) : null,
     customerPhone: piiVisible ? decryptNullablePii(o.customerPhoneEncrypted) : null,
     hqRejectionReason: status === "ACCEPTED" && o.reviewStatus === "REJECTED" ? o.hqRejectionReason : null,
+    agentProxy: o.agentProxy,
   };
 }
 

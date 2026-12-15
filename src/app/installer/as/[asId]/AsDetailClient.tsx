@@ -9,6 +9,7 @@ import PhoneRow from "../../PhoneRow";
 import SubmittedPhotos from "../../SubmittedPhotos";
 import { formatKst } from "../../formatKst";
 import * as ui from "../../ui";
+import { AgentProxyBadge, AsAgentProxyNotice } from "../../cards";
 
 const REJECT_REASONS = ["일정이 맞지 않음", "거리가 멀어 방문이 어려움", "해당 작업 역량 없음", "기타"] as const;
 
@@ -76,8 +77,12 @@ export default function AsDetailClient({
         </button>
         <h1 style={ui.h1}>A/S 상세</h1>
         <div style={{ marginBottom: 14 }}>
-          <span style={ui.badge(s.bg, s.color)}>{s.text}</span>
+          <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+            <span style={ui.badge(s.bg, s.color)}>{s.text}</span>
+            {item.agentProxy ? <AgentProxyBadge /> : null}
+          </span>
         </div>
+        {item.agentProxy && item.status === "PENDING" ? <AsAgentProxyNotice /> : null}
 
         {item.hqRejectionReason ? (
           <div style={rejectAlert}>
