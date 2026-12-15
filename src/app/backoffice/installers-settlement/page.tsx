@@ -1,6 +1,6 @@
 import { requireBackofficeUserPage } from "@/lib/login/backofficeAuth";
 import {
-  listInstallSettlementLinesWithOrder,
+  listSettlementLinesWithOrder,
   listSettlementPeriods,
 } from "@/lib/installation/settlement/service";
 import { getAgentProxyBaseFeeDefault, getGlobalDefaults } from "@/lib/installation/settlement/rates";
@@ -82,7 +82,7 @@ export default async function BackofficeInstallerSettlementPage({
 
   const [lines, rateDefaults, rateOverrides, agentProxyBaseFee] = await Promise.all([
     tab === "settlement"
-      ? listInstallSettlementLinesWithOrder({
+      ? listSettlementLinesWithOrder({
           periodId: periodId || undefined,
           startDate: startDate || undefined,
           endDate: endDate || undefined,
