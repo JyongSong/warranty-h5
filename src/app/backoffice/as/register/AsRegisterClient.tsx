@@ -225,7 +225,12 @@ export default function AsRegisterClient({
                 }}
                 placeholder="쇼핑몰 주문번호 · 수주번호 · 출고번호"
               />
-              <button type="button" className={btnSecondary} disabled={busy || !orderNo.trim()} onClick={lookupOrderNo}>
+              <button
+                type="button"
+                className={`${btnSecondary} shrink-0 whitespace-nowrap`}
+                disabled={busy || !orderNo.trim()}
+                onClick={lookupOrderNo}
+              >
                 조회
               </button>
             </div>
