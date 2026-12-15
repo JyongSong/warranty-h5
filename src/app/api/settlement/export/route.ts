@@ -3,9 +3,9 @@ import * as XLSX from "xlsx";
 import { requireAdminApi } from "@/lib/adminAuth";
 import {
   aggregateSettlementByInstaller,
-  listInstallSettlementLinesWithOrder,
+  listSettlementLinesWithOrder,
   listSettlementLines,
-  type InstallSettlementLineView,
+  type SettlementLineWithOrderView,
   type SettlementLineFilter,
   type SettlementLineView,
 } from "@/lib/installation/settlement/service";
@@ -30,15 +30,17 @@ export async function GET(req: NextRequest) {
     installerId: sp.get("installerId") ?? undefined,
     startDate: sp.get("startDate") ?? undefined,
     endDate: sp.get("endDate") ?? undefined,
-    // 기사 정산 화면은 설치 건만 본다(sourceType=INSTALL). 값이 없으면 예전처럼 설치 + A/S.
+    // sourceType=INSTALL 이면 설치 건만. 없으면 설치 + A/S.
     sourceType: sp.get("sourceType") === "INSTALL" ? "INSTALL" : undefined,
   };
+  // 기사 정산 화면(detail=1)·예전 설치 전용 링크는 주문번호·고객·주소까지 붙인다.
+  const withOrder = sp.get("detail") === "1" || filter.sourceType === "INSTALL";
   const installOnly = filter.sourceType === "INSTALL";
 
   try {
-    const [lines, summary]: [Array<SettlementLineView & Partial<InstallSettlementLineView>>, Awaited<ReturnType<typeof aggregateSettlementByInstaller>>] =
+    const [lines, summary]: [Array<SettlementLineView & Partial<SettlementLineWithOrderView>>, Awaited<ReturnType<typeof aggregateSettlementByInstaller>>] =
       await Promise.all([
-        installOnly ? listInstallSettlementLinesWithOrder(filter) : listSettlementLines(filter),
+        withOrder ? listSettlementLinesWithOrder(filter) : listSettlementLines(filter),
         aggregateSettlementByInstaller(filter),
       ]);
 
@@ -51,8 +53,13 @@ export async function GET(req: NextRequest) {
       기사: l.installerName,
       구분: (SOURCE_LABEL[l.sourceType] ?? l.sourceType) + (l.agentProxy ? "(대행)" : ""),
       완료일: fmtKstDate(l.completedAt),
-      ...(installOnly
-        ? { 주문번호: l.erpOrderNo ?? "", 고객: l.customerName ?? "", 주소: l.address ?? "" }
+      ...(withOrder
+        ? {
+            주문번호: l.erpOrderNo ?? "",
+            ...(installOnly ? {} : { 증상: l.symptomLabel ?? "" }),
+            고객: l.customerName ?? "",
+            주소: l.address ?? "",
+          }
         : {}),
       연동비: l.linkageFee,
       출장비: l.travelFee,

@@ -4,7 +4,7 @@ import { Fragment, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type {
-  InstallSettlementLineView,
+  SettlementLineWithOrderView,
   SettlementPeriodView,
 } from "@/lib/installation/settlement/service";
 import type { EffectiveRates } from "@/lib/installation/settlement/rates";
@@ -26,8 +26,10 @@ type InstallerGroup = {
   installerId: string;
   installerName: string;
   count: number;
+  installCount: number;
+  asCount: number;
   totalAmount: number;
-  lines: InstallSettlementLineView[];
+  lines: SettlementLineWithOrderView[];
 };
 
 export default function SettlementClient({
@@ -45,7 +47,7 @@ export default function SettlementClient({
   showStatementsTab: boolean;
   periods: SettlementPeriodView[];
   filter: Filter;
-  lines: InstallSettlementLineView[];
+  lines: SettlementLineWithOrderView[];
   rateDefaults: EffectiveRates;
   rateOverrides: InstallerRateOverrideView[];
   agentProxyBaseFee: number;
@@ -86,7 +88,7 @@ export function TabLink({ label, active, href }: { label: string; active: boolea
 }
 
 // ── Settlement tab ────────────────────────────────────────────────────
-// 날짜 구간의 설치 완료(승인된) 건 → 총합계 → 기사별 → 건별.
+// 날짜 구간의 승인된 설치·A/S 건 → 총합계 → 기사별 → 건별.
 function SettlementTab({
   periods,
   filter,
@@ -94,7 +96,7 @@ function SettlementTab({
 }: {
   periods: SettlementPeriodView[];
   filter: Filter;
-  lines: InstallSettlementLineView[];
+  lines: SettlementLineWithOrderView[];
 }) {
   const router = useRouter();
   const [fStart, setFStart] = useState(filter.startDate);
@@ -108,10 +110,20 @@ function SettlementTab({
     for (const l of lines) {
       let g = map.get(l.installerId);
       if (!g) {
-        g = { installerId: l.installerId, installerName: l.installerName, count: 0, totalAmount: 0, lines: [] };
+        g = {
+          installerId: l.installerId,
+          installerName: l.installerName,
+          count: 0,
+          installCount: 0,
+          asCount: 0,
+          totalAmount: 0,
+          lines: [],
+        };
         map.set(l.installerId, g);
       }
       g.count += 1;
+      if (l.sourceType === "AS") g.asCount += 1;
+      else g.installCount += 1;
       g.totalAmount += l.totalAmount;
       g.lines.push(l);
     }
@@ -122,6 +134,8 @@ function SettlementTab({
   const grandTotal = groups.reduce((s, g) => s + g.totalAmount, 0);
   // 야간/휴일 할증은 폐지됐다. 폐지 전 건이 섞인 조회에만 열을 남긴다.
   const hasNightWeekend = lines.some((l) => l.nightWeekendFee > 0);
+  const asTotal = lines.filter((l) => l.sourceType === "AS").length;
+  const installTotal = lines.length - asTotal;
 
   function search() {
     const params = new URLSearchParams({ tab: "settlement" });
@@ -141,7 +155,7 @@ function SettlementTab({
 
   const allOpen = groups.length > 0 && groups.every((g) => open.has(g.installerId));
 
-  const exportParams = new URLSearchParams({ sourceType: "INSTALL" });
+  const exportParams = new URLSearchParams({ detail: "1" });
   if (filter.periodId) exportParams.set("periodId", filter.periodId);
   if (filter.startDate) exportParams.set("startDate", filter.startDate);
   if (filter.endDate) exportParams.set("endDate", filter.endDate);
@@ -152,10 +166,10 @@ function SettlementTab({
       <section className="rounded-xl border border-zinc-200 bg-white p-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="flex flex-wrap items-end gap-3">
-            <Labeled label="설치 완료일 (시작)">
+            <Labeled label="완료일 (시작)">
               <input type="date" className={inputCls} value={fStart} onChange={(e) => setFStart(e.target.value)} />
             </Labeled>
-            <Labeled label="설치 완료일 (끝)">
+            <Labeled label="완료일 (끝)">
               <input type="date" className={inputCls} value={fEnd} onChange={(e) => setFEnd(e.target.value)} />
             </Labeled>
             <button className={primaryBtn} onClick={search} disabled={!fStart || !fEnd || fStart > fEnd}>
@@ -167,7 +181,7 @@ function SettlementTab({
           </a>
         </div>
         <p className="mt-2 text-xs text-zinc-400">
-          본사 승인이 끝난 설치 건만 금액이 잡힙니다. A/S 건은 포함하지 않습니다.
+          본사 승인이 끝난 설치·A/S 건만 금액이 잡힙니다. A/S 의 완료일은 기사가 처리 완료를 등록한 날입니다.
         </p>
         {period ? (
           <div className="mt-3 inline-flex items-center gap-2 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800">
@@ -180,9 +194,10 @@ function SettlementTab({
       </section>
 
       {/* 1단계: 총합계 */}
-      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <BigStat label="총 정산 금액" value={won(grandTotal)} strong />
-        <BigStat label="설치 건수" value={`${lines.length.toLocaleString()}건`} />
+        <BigStat label="설치 건수" value={`${installTotal.toLocaleString()}건`} />
+        <BigStat label="A/S 건수" value={`${asTotal.toLocaleString()}건`} />
         <BigStat label="기사 수" value={`${groups.length}명`} />
       </section>
 
@@ -200,7 +215,7 @@ function SettlementTab({
           ) : null}
         </div>
         {groups.length === 0 ? (
-          <p className="py-6 text-center text-sm text-zinc-400">이 기간에 승인된 설치 건이 없습니다.</p>
+          <p className="py-6 text-center text-sm text-zinc-400">이 기간에 승인된 설치·A/S 건이 없습니다.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -225,7 +240,14 @@ function SettlementTab({
                           <span className="mr-2 inline-block w-3 text-zinc-400">{isOpen ? "▾" : "▸"}</span>
                           {g.installerName}
                         </td>
-                        <td className="text-right">{g.count}건</td>
+                        <td className="whitespace-nowrap text-right">
+                          {g.count}건
+                          {g.asCount > 0 ? (
+                            <span className="ml-1 text-xs text-zinc-400">
+                              (설치 {g.installCount} · A/S {g.asCount})
+                            </span>
+                          ) : null}
+                        </td>
                         <td className="text-right font-bold">{won(g.totalAmount)}</td>
                         <td className="text-right text-xs text-blue-600">{isOpen ? "접기" : "건별 보기"}</td>
                       </tr>
@@ -262,14 +284,16 @@ function InstallerLines({
   lines,
   hasNightWeekend,
 }: {
-  lines: InstallSettlementLineView[];
+  lines: SettlementLineWithOrderView[];
   hasNightWeekend: boolean;
 }) {
+  const hasAs = lines.some((l) => l.sourceType === "AS");
   return (
     <table className="w-full text-xs">
       <thead>
         <tr className="text-left text-zinc-500">
           <th className="py-1.5">완료일</th>
+          {hasAs ? <th>구분</th> : null}
           <th>주문번호</th>
           <th>고객</th>
           <th>주소</th>
@@ -279,6 +303,7 @@ function InstallerLines({
           {hasNightWeekend ? <th className="text-right">야간/휴일</th> : null}
           <th className="text-right">기타 청구</th>
           <th className="text-right">월패드(본사)</th>
+          {hasAs ? <th className="text-right">용역비</th> : null}
           <th className="text-right">금액</th>
         </tr>
       </thead>
@@ -286,13 +311,28 @@ function InstallerLines({
         {lines.map((l) => (
           <tr key={l.id} className="border-t border-zinc-200">
             <td className="whitespace-nowrap py-1.5">{kstDate(l.completedAt)}</td>
+            {hasAs ? (
+              <td className="whitespace-nowrap">
+                {l.sourceType === "AS" ? (
+                  <span className="rounded-full bg-sky-100 px-1.5 py-0.5 font-bold text-sky-800">A/S</span>
+                ) : (
+                  "설치"
+                )}
+              </td>
+            ) : null}
             <td className="whitespace-nowrap">
               <a
                 className="text-blue-600 hover:underline"
-                href={`/backoffice/installations/${l.sourceOrderId}`}
+                href={
+                  l.sourceType === "AS"
+                    ? `/backoffice/as/${l.sourceOrderId}`
+                    : `/backoffice/installations/${l.sourceOrderId}`
+                }
                 onClick={(e) => e.stopPropagation()}
               >
-                {l.erpOrderNo || l.sourceOrderId.slice(0, 8)}
+                {l.sourceType === "AS"
+                  ? (l.symptomLabel ?? "A/S 상세")
+                  : l.erpOrderNo || l.sourceOrderId.slice(0, 8)}
               </a>
               {l.agentProxy ? (
                 <span className="ml-1 rounded-full bg-violet-100 px-1.5 py-0.5 font-bold text-violet-800">대행</span>
@@ -308,6 +348,7 @@ function InstallerLines({
             {hasNightWeekend ? <td className="text-right">{num(l.nightWeekendFee)}</td> : null}
             <td className="text-right">{num(l.extraClaimFee)}</td>
             <td className="text-right">{num(l.wallpadFee)}</td>
+            {hasAs ? <td className="text-right">{num(l.serviceFee)}</td> : null}
             <td className="text-right font-bold">{won(l.totalAmount)}</td>
           </tr>
         ))}

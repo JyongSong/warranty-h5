@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { decryptNullablePii } from "@/lib/piiCrypto";
+import { getAsSymptomLabel } from "@/lib/installation/as/symptom-codes";
 
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
@@ -274,11 +275,13 @@ export async function aggregateSettlementByInstaller(
   return [...byInstaller.values()].sort((a, b) => b.totalAmount - a.totalAmount);
 }
 
-export type InstallSettlementLineView = SettlementLineView & {
-  /** ERP 주문번호 */
+export type SettlementLineWithOrderView = SettlementLineView & {
+  /** 설치: ERP 주문번호. A/S: 등록 때 연결한 주문번호(없을 수 있음) */
   erpOrderNo: string | null;
   customerName: string | null;
   address: string | null;
+  /** A/S 증상명. 설치 건은 null */
+  symptomLabel: string | null;
 };
 
 function tryDecrypt(value: string | null | undefined): string | null {
@@ -289,24 +292,53 @@ function tryDecrypt(value: string | null | undefined): string | null {
   }
 }
 
-// 설치 건 정산 내역 + 주문 정보(ERP 주문번호·고객명·주소). 기사별 → 건별로 펼쳐 보는 화면용.
-export async function listInstallSettlementLinesWithOrder(
-  filter: Omit<SettlementLineFilter, "sourceType"> = {},
-): Promise<InstallSettlementLineView[]> {
-  const lines = await listSettlementLines({ ...filter, sourceType: "INSTALL" });
+// 정산 내역 (설치 + A/S) + 주문 정보(주문번호·고객명·주소). 기사별 → 건별로 펼쳐 보는 화면용.
+export async function listSettlementLinesWithOrder(
+  filter: SettlementLineFilter = {},
+): Promise<SettlementLineWithOrderView[]> {
+  const lines = await listSettlementLines(filter);
   if (lines.length === 0) return [];
-  const orders = await prisma.installationOrder.findMany({
-    where: { id: { in: lines.map((l) => l.sourceOrderId) } },
-    select: {
-      id: true,
-      source: { select: { sourceKey: true, customerNameEncrypted: true, addressEncrypted: true } },
-      activeCustomerRequest: {
-        select: { customerNameEncrypted: true, installAddressEncrypted: true },
-      },
-    },
-  });
+  const installIds = lines.filter((l) => l.sourceType !== "AS").map((l) => l.sourceOrderId);
+  const asIds = lines.filter((l) => l.sourceType === "AS").map((l) => l.sourceOrderId);
+  const [orders, asOrders] = await Promise.all([
+    installIds.length
+      ? prisma.installationOrder.findMany({
+          where: { id: { in: installIds } },
+          select: {
+            id: true,
+            source: { select: { sourceKey: true, customerNameEncrypted: true, addressEncrypted: true } },
+            activeCustomerRequest: {
+              select: { customerNameEncrypted: true, installAddressEncrypted: true },
+            },
+          },
+        })
+      : Promise.resolve([]),
+    asIds.length
+      ? prisma.asOrder.findMany({
+          where: { id: { in: asIds } },
+          select: {
+            id: true,
+            orderNo: true,
+            symptomCode: true,
+            customerNameEncrypted: true,
+            addressEncrypted: true,
+          },
+        })
+      : Promise.resolve([]),
+  ]);
   const byId = new Map(orders.map((o) => [o.id, o]));
+  const asById = new Map(asOrders.map((o) => [o.id, o]));
   return lines.map((l) => {
+    if (l.sourceType === "AS") {
+      const a = asById.get(l.sourceOrderId);
+      return {
+        ...l,
+        erpOrderNo: a?.orderNo ?? null,
+        customerName: tryDecrypt(a?.customerNameEncrypted),
+        address: tryDecrypt(a?.addressEncrypted),
+        symptomLabel: a ? getAsSymptomLabel(a.symptomCode) : null,
+      };
+    }
     const o = byId.get(l.sourceOrderId);
     const req = o?.activeCustomerRequest;
     return {
@@ -314,6 +346,7 @@ export async function listInstallSettlementLinesWithOrder(
       erpOrderNo: o?.source?.sourceKey ?? null,
       customerName: tryDecrypt(req?.customerNameEncrypted) ?? tryDecrypt(o?.source?.customerNameEncrypted),
       address: tryDecrypt(req?.installAddressEncrypted) ?? tryDecrypt(o?.source?.addressEncrypted),
+      symptomLabel: null,
     };
   });
 }
