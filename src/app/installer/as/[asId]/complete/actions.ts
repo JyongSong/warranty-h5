@@ -41,6 +41,7 @@ export async function submitAsCompletionAction(input: {
   resolutionDetail: string;
   serviceFee: number | null;
   photoPaths: string[];
+  materials?: Array<{ code: string; qty: number }>;
 }): Promise<SubmitAsCompletionResult> {
   const installer = await getCurrentInstaller();
   if (!installer) return { ok: false, error: "UNAUTHORIZED" };
@@ -73,6 +74,7 @@ export async function submitAsCompletionAction(input: {
       resolutionDetail: input.resolutionDetail ?? "",
       serviceFee: input.serviceFee ?? null,
       photoPaths,
+      materials: input.materials ?? [],
     });
     return { ok: true };
   } catch (error) {

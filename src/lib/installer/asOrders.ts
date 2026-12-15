@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { decryptNullablePii } from "@/lib/piiCrypto";
 import { getAsSymptomLabel } from "@/lib/installation/as/symptom-codes";
+import { readAsMaterials, type AsUsedMaterial } from "@/lib/installation/as/materials";
 import { getCompletionPhotoSignedUrls, type CompletionPhoto } from "@/lib/installer/storage";
 
 export type AsInstallerStatus = "PENDING" | "ACCEPTED" | "REVIEW" | "COMPLETED";
@@ -111,6 +112,7 @@ export type AsInstallerSubmission = {
   submittedAt: string;
   resolutionDetail: string | null;
   serviceFee: number | null;
+  usedMaterials: AsUsedMaterial[];
   reviewStatus: string | null;
   photos: CompletionPhoto[];
 };
@@ -130,6 +132,7 @@ export async function getInstallerAsSubmission(
       submittedAt: true,
       resolutionDetail: true,
       serviceFee: true,
+      usedMaterials: true,
       reviewStatus: true,
       completionPhotoPaths: true,
     },
@@ -139,6 +142,7 @@ export async function getInstallerAsSubmission(
     submittedAt: o.submittedAt.toISOString(),
     resolutionDetail: o.resolutionDetail,
     serviceFee: o.serviceFee,
+    usedMaterials: readAsMaterials(o.usedMaterials),
     reviewStatus: o.reviewStatus,
     photos: await getCompletionPhotoSignedUrls(o.completionPhotoPaths),
   };

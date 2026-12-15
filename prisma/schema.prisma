@@ -882,6 +882,8 @@ model AsOrder {
   resolutionDetail            String?              @map("resolution_detail")
   serviceFee                  Int?                 @map("service_fee")
   completionPhotoPaths        String[]             @default([]) @map("completion_photo_paths")
+  /// 처리 때 쓴 A/S 자재 [{ code, qty }] (src/lib/installation/as/materials.ts). 선택 — 안 썼으면 []
+  usedMaterials               Json                 @default("[]") @map("used_materials")
   submittedAt                 DateTime?            @map("submitted_at") @db.Timestamptz(6)
   reviewStatus                String?              @map("review_status")
   reviewedByAdminId           String?              @map("reviewed_by_admin_id")

@@ -17,6 +17,7 @@ import { getCompletionPhotoSignedUrls, type CompletionPhoto } from "@/lib/instal
 import { sendSms } from "@/lib/sms";
 import { getAsSymptomLabel, isValidAsSymptomCode } from "@/lib/installation/as/symptom-codes";
 import { isValidAsModel } from "@/lib/installation/as/models";
+import { normalizeAsMaterials, readAsMaterials, type AsUsedMaterial } from "@/lib/installation/as/materials";
 import { normalizeAddressKey } from "@/lib/backoffice/as-history-import";
 
 export class AsOrderError extends Error {
@@ -568,9 +569,12 @@ export async function submitAsCompletion(input: {
   resolutionDetail: string;
   serviceFee: number | null;
   photoPaths: string[];
+  materials?: unknown;
 }): Promise<void> {
   const resolutionDetail = input.resolutionDetail.trim();
   if (!resolutionDetail) throw new AsOrderError("RESOLUTION_DETAIL_REQUIRED");
+  const materials = normalizeAsMaterials(input.materials);
+  if (!materials) throw new AsOrderError("MATERIALS_INVALID");
   if (input.photoPaths.length > 4) throw new AsOrderError("PHOTO_COUNT_INVALID");
 
   await prisma.$transaction(async (tx) => {
@@ -586,6 +590,7 @@ export async function submitAsCompletion(input: {
         resolutionDetail,
         serviceFee: input.serviceFee,
         completionPhotoPaths: input.photoPaths,
+        usedMaterials: materials,
         submittedAt: new Date(),
         reviewStatus: "PENDING",
         reviewedByAdminId: null,
@@ -703,6 +708,7 @@ export type AsAdminDetail = {
   installerRejectReason: string | null;
   resolutionDetail: string | null;
   serviceFee: number | null;
+  usedMaterials: AsUsedMaterial[];
   reviewStatus: string | null;
   hqRejectionReason: string | null;
   photos: CompletionPhoto[];
@@ -731,6 +737,7 @@ export async function getAsOrderForAdmin(asOrderId: string): Promise<AsAdminDeta
       installerRejectReason: true,
       resolutionDetail: true,
       serviceFee: true,
+      usedMaterials: true,
       reviewStatus: true,
       hqRejectionReason: true,
       completionPhotoPaths: true,
@@ -762,6 +769,7 @@ export async function getAsOrderForAdmin(asOrderId: string): Promise<AsAdminDeta
     installerRejectReason: o.installerRejectReason,
     resolutionDetail: o.resolutionDetail,
     serviceFee: o.serviceFee,
+    usedMaterials: readAsMaterials(o.usedMaterials),
     reviewStatus: o.reviewStatus,
     hqRejectionReason: o.hqRejectionReason,
     photos: await getCompletionPhotoSignedUrls(o.completionPhotoPaths),
