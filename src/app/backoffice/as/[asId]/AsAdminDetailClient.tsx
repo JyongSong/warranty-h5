@@ -11,6 +11,7 @@ import type {
 } from "@/lib/installation/as/service";
 import type { CompletionPhoto } from "@/lib/installer/storage";
 import OriginalInstallCards from "../OriginalInstallCards";
+import { AS_WARRANTY_LABEL } from "@/lib/installation/as/models";
 import InstallerNameSearch from "../InstallerNameSearch";
 import {
   approveAsCompletionAction,
@@ -118,12 +119,17 @@ export default function AsAdminDetailClient({
 
       <div className="grid gap-2 rounded-lg border border-zinc-200 bg-white p-4 text-sm">
         <Row label="증상" value={`${detail.symptomCode} · ${detail.symptomLabel}`} />
-        {detail.symptomDetail ? <Row label="상세" value={detail.symptomDetail} /> : null}
+        {detail.symptomDetail ? <Row label="접수 내용" value={detail.symptomDetail} /> : null}
         <Row label="고객" value={detail.customerName ?? "-"} />
         <Row label="연락처" value={detail.customerPhone ?? "-"} />
         <Row label="주소" value={detail.address ?? "-"} />
+        <Row label="유무상" value={detail.warrantyType ? (AS_WARRANTY_LABEL[detail.warrantyType] ?? detail.warrantyType) : "-"} />
+        <Row label="모델명" value={detail.modelName ?? "-"} />
         <Row label="주문번호" value={detail.orderNo ?? "-"} />
+        <Row label="출고일" value={detail.shipDate ?? "-"} />
+        <Row label="설치일" value={detail.installDate ?? "-"} />
         {detail.memo ? <Row label="메모" value={detail.memo} /> : null}
+        <Row label="담당자" value={detail.createdByName ?? "-"} />
         <Row
           label="담당 기사"
           value={`${detail.installerName ?? "미지정"}${detail.agentProxy ? " (총판 대행)" : ""}`}

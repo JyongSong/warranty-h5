@@ -856,6 +856,15 @@ model AsOrder {
   // symptom
   symptomCode                 String               @map("symptom_code")
   symptomDetail               String?              @map("symptom_detail")
+  // 접수 정보 (2026-12 추가. 예전 건은 비어 있다)
+  /// FREE(무상) | PAID(유상). 담당자가 고른다.
+  warrantyType                String?              @map("warranty_type")
+  /// AS_MODELS 중 하나 (src/lib/installation/as/models.ts)
+  modelName                   String?              @map("model_name")
+  /// 주문번호 조회로 채운 ERP 출고일 (YYYY-MM-DD). 담당자가 고칠 수 있다.
+  shipDate                    String?              @map("ship_date")
+  /// 설치일 (YYYY-MM-DD). 우리 시스템 설치 기록에서 채우거나 담당자가 입력.
+  installDate                 String?              @map("install_date")
   // reference to the original install (plain refs; no FK coupling)
   orderNo                     String?              @map("order_no")
   originalInstallationOrderId String?              @map("original_installation_order_id")

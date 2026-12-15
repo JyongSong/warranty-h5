@@ -6,7 +6,7 @@ import AsRegisterClient from "./AsRegisterClient";
 export const dynamic = "force-dynamic";
 
 export default async function AsRegisterPage() {
-  await requireBackofficeUserPage("/backoffice/as/register", "edit");
+  const user = await requireBackofficeUserPage("/backoffice/as/register", "edit");
   const { installers, agent } = await listAsAssignOptions();
-  return <AsRegisterClient categories={AS_SYMPTOM_CATEGORIES} installers={installers} agent={agent} />;
+  return <AsRegisterClient categories={AS_SYMPTOM_CATEGORIES} installers={installers} agent={agent} adminName={user.name ?? user.email} />;
 }

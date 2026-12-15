@@ -67,13 +67,14 @@ export default async function AsSearchPage({
               <th className="p-3">기사</th>
               <th className="p-3 text-right">용역비</th>
               <th className="p-3">등록일</th>
+              <th className="p-3">담당자</th>
               <th className="p-3"></th>
             </tr>
           </thead>
           <tbody>
             {items.length === 0 ? (
               <tr>
-                <td colSpan={8} className="p-6 text-center text-zinc-400">
+                <td colSpan={9} className="p-6 text-center text-zinc-400">
                   A/S 내역이 없습니다.
                 </td>
               </tr>
@@ -83,6 +84,13 @@ export default async function AsSearchPage({
                   <td className="p-3 whitespace-nowrap">{STATUS_LABEL[it.status] ?? it.status}</td>
                   <td className="p-3">
                     <span className="text-zinc-400">{it.symptomCode}</span> {it.symptomLabel}
+                    {it.modelName || it.warrantyType ? (
+                      <div className="text-xs text-zinc-500">
+                        {[it.modelName, it.warrantyType === "FREE" ? "무상" : it.warrantyType === "PAID" ? "유상" : null]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </div>
+                    ) : null}
                   </td>
                   <td className="p-3 whitespace-nowrap">{it.customerName ?? "-"}</td>
                   <td className="p-3">{it.address ?? "-"}</td>
@@ -113,6 +121,7 @@ export default async function AsSearchPage({
                   <td className="p-3 whitespace-nowrap text-zinc-500">
                     {new Date(it.createdAt).toLocaleDateString("ko-KR")}
                   </td>
+                  <td className="p-3 whitespace-nowrap text-zinc-500">{it.createdByName ?? "-"}</td>
                   <td className="p-3 whitespace-nowrap">
                     <Link href={`/backoffice/as/${it.id}`} className="text-sm font-semibold text-zinc-900 underline">
                       상세
