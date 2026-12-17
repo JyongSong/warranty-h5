@@ -415,44 +415,96 @@ export async function createAsOrder(input: {
   }
   const name = input.customerName?.trim() || null;
 
-  const created = await prisma.asOrder.create({
-    data: {
-      status: "WAITING_ASSIGNMENT",
-      customerNameEncrypted: encryptNullablePii(name),
-      customerNameHash: name ? hmacPii(normalizeNameForHash(name)) : null,
-      customerPhoneEncrypted: encryptNullablePii(phone || null),
-      customerPhoneHash: phoneHash,
-      addressEncrypted: encryptNullablePii(input.address?.trim() || null),
-      symptomCode: input.symptomCode,
-      symptomDetail: input.symptomDetail?.trim() || null,
-      orderNo: input.orderNo?.trim() || null,
-      originalInstallationOrderId: input.originalInstallationOrderId?.trim() || null,
-      memo: input.memo?.trim() || null,
-      warrantyType: input.warrantyType,
-      modelName: input.modelName,
-      shipDate: dateOrNull(input.shipDate),
-      installDate: dateOrNull(input.installDate),
-      createdByAdminId: input.adminId,
-    },
-    select: { id: true },
+  // 배정할 기사를 먼저 정하고, 등록과 배정을 한 트랜잭션으로 묶는다.
+  // 배정이 실패하면 등록도 되돌린다 — 오류를 보고 다시 누른 담당자가 같은 A/S 를
+  // 두 번 만들지 않게.
+  const assignee = agent
+    ? { installerId: agent.id, agentProxy: true }
+    : input.assignInstallerId
+      ? { installerId: input.assignInstallerId, agentProxy: false }
+      : null;
+  if (assignee) await requireActiveInstaller(assignee.installerId);
+
+  const created = await prisma.$transaction(async (tx) => {
+    const row = await tx.asOrder.create({
+      data: {
+        status: "WAITING_ASSIGNMENT",
+        customerNameEncrypted: encryptNullablePii(name),
+        customerNameHash: name ? hmacPii(normalizeNameForHash(name)) : null,
+        customerPhoneEncrypted: encryptNullablePii(phone || null),
+        customerPhoneHash: phoneHash,
+        addressEncrypted: encryptNullablePii(input.address?.trim() || null),
+        symptomCode: input.symptomCode,
+        symptomDetail: input.symptomDetail?.trim() || null,
+        orderNo: input.orderNo?.trim() || null,
+        originalInstallationOrderId: input.originalInstallationOrderId?.trim() || null,
+        memo: input.memo?.trim() || null,
+        warrantyType: input.warrantyType,
+        modelName: input.modelName,
+        shipDate: dateOrNull(input.shipDate),
+        installDate: dateOrNull(input.installDate),
+        createdByAdminId: input.adminId,
+      },
+      select: { id: true },
+    });
+    if (assignee) {
+      await assignAsOrderInTx(tx, { adminId: input.adminId, asOrderId: row.id, ...assignee });
+    }
+    return row;
   });
 
-  if (agent) {
-    await assignAsOrderInstaller({
-      adminId: input.adminId,
-      asOrderId: created.id,
-      installerId: agent.id,
-      agentProxy: true,
-    });
-  } else if (input.assignInstallerId) {
-    await assignAsOrderInstaller({
-      adminId: input.adminId,
-      asOrderId: created.id,
-      installerId: input.assignInstallerId,
-    });
-  }
-
+  if (assignee) await pushAsAssignment(assignee.installerId, assignee.agentProxy);
   return created;
+}
+
+async function requireActiveInstaller(installerId: string): Promise<void> {
+  const installer = await prisma.installer.findUnique({
+    where: { id: installerId },
+    select: { id: true, active: true },
+  });
+  if (!installer || !installer.active) throw new AsOrderError("INSTALLER_NOT_AVAILABLE");
+}
+
+async function assignAsOrderInTx(
+  tx: AsTx,
+  input: { adminId: string; asOrderId: string; installerId: string; agentProxy: boolean },
+): Promise<void> {
+  const now = new Date();
+  const order = await tx.asOrder.findUnique({ where: { id: input.asOrderId }, select: { status: true } });
+  if (!order) throw new AsOrderError("AS_ORDER_NOT_FOUND");
+  if (order.status !== "WAITING_ASSIGNMENT") throw new AsOrderError("AS_ORDER_NOT_ASSIGNABLE");
+
+  await transitionAsOrderStatus(tx, input.asOrderId, "WAITING_INSTALLER_RESPONSE", {
+    now,
+    orderData: {
+      currentInstallerId: input.installerId,
+      assignedAt: now,
+      respondedAt: null,
+      installerRejectReason: null,
+      // 5시간 미응답 문자는 배정마다 한 번. 예전 배정에서 보낸 표시가 남으면
+      // 새로 받은 기사에게는 영영 안 간다.
+      installerSmsRemindedAt: null,
+      agentProxy: input.agentProxy,
+    },
+    event: {
+      eventType: "ADMIN_ASSIGNED_AS",
+      actorType: "ADMIN",
+      actorId: input.adminId,
+      ...(input.agentProxy ? { reason: "총판 대행", metadata: { agentProxy: true } } : {}),
+    },
+  });
+}
+
+async function pushAsAssignment(installerId: string, agentProxy: boolean): Promise<void> {
+  // Best-effort push (5시간 미응답이면 cron 이 문자 한 번).
+  try {
+    await sendAssignmentPushToInstaller(installerId, {
+      title: agentProxy ? "[총판 대행] 새 A/S 배정" : "새 A/S 배정",
+      body: "앱에서 확인하고 수락/거절해 주세요.",
+    });
+  } catch (error) {
+    console.error("[as/assign-push]", error);
+  }
 }
 
 // --- Assign / reassign to an installer ---
@@ -463,45 +515,16 @@ export async function assignAsOrderInstaller(input: {
   agentProxy?: boolean;
 }): Promise<void> {
   const agentProxy = input.agentProxy === true;
-  const installer = await prisma.installer.findUnique({
-    where: { id: input.installerId },
-    select: { id: true, active: true },
-  });
-  if (!installer || !installer.active) throw new AsOrderError("INSTALLER_NOT_AVAILABLE");
-
-  const now = new Date();
-  await prisma.$transaction(async (tx) => {
-    const order = await tx.asOrder.findUnique({ where: { id: input.asOrderId }, select: { status: true } });
-    if (!order) throw new AsOrderError("AS_ORDER_NOT_FOUND");
-    if (order.status !== "WAITING_ASSIGNMENT") throw new AsOrderError("AS_ORDER_NOT_ASSIGNABLE");
-
-    await transitionAsOrderStatus(tx, input.asOrderId, "WAITING_INSTALLER_RESPONSE", {
-      now,
-      orderData: {
-        currentInstallerId: input.installerId,
-        assignedAt: now,
-        respondedAt: null,
-        installerRejectReason: null,
-        agentProxy,
-      },
-      event: {
-        eventType: "ADMIN_ASSIGNED_AS",
-        actorType: "ADMIN",
-        actorId: input.adminId,
-        ...(agentProxy ? { reason: "총판 대행", metadata: { agentProxy: true } } : {}),
-      },
-    });
-  });
-
-  // Best-effort push (SMS fallback could be added later).
-  try {
-    await sendAssignmentPushToInstaller(input.installerId, {
-      title: agentProxy ? "[총판 대행] 새 A/S 배정" : "새 A/S 배정",
-      body: "앱에서 확인하고 수락/거절해 주세요.",
-    });
-  } catch (error) {
-    console.error("[as/assign-push]", error);
-  }
+  await requireActiveInstaller(input.installerId);
+  await prisma.$transaction((tx) =>
+    assignAsOrderInTx(tx, {
+      adminId: input.adminId,
+      asOrderId: input.asOrderId,
+      installerId: input.installerId,
+      agentProxy,
+    }),
+  );
+  await pushAsAssignment(input.installerId, agentProxy);
 }
 
 /** 총판 대행 배정: 총판 계정(installers.is_agent, 1명)에 보낸다. 금액 규칙은 일반 A/S 와 같다 (용역비 자기 입력). */
