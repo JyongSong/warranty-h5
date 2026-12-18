@@ -1083,7 +1083,7 @@ describe("dispatchReadyInstallationOrders", () => {
     expect(createCandidateRun.mock.calls.at(-1)?.[0].data.reasonCode).toBe("ORDER_PRODUCT_REQUIREMENT_UNMAPPED");
   });
 
-  it("records the would-be installer and hands the order to an admin in shadow mode", async () => {
+  it("puts the suggested installer into 배정 승인 대기 and tags the candidate run SHADOW in shadow mode", async () => {
     const now = new Date("2026-06-11T01:00:00.000Z");
     getInstallerDistances.mockResolvedValueOnce({
       status: "OK",
@@ -1120,17 +1120,31 @@ describe("dispatchReadyInstallationOrders", () => {
       { ...baseInstaller, id: "installer-wide", name: "광역기사", serviceAreas: [] },
       { ...baseInstaller, id: "installer-district", name: "강서기사", serviceAreas: ["서울 강서구"] },
     ]);
+    countAssignments.mockResolvedValue(0);
     createCandidateRun.mockResolvedValue({ id: "candidate-run-1" });
-    createIssue.mockResolvedValue({ id: "issue-1" });
+    createAssignment.mockResolvedValue({ id: "assignment-1" });
     findUniqueOrder.mockResolvedValue({ id: "order-1", status: "READY_FOR_CANDIDATE_SELECTION" });
+    findIssue.mockResolvedValue(null);
+    countIssues.mockResolvedValue(0);
+    updateOrder.mockResolvedValue({ id: "order-1", status: "WAITING_ADMIN_REVIEW" });
     createStatusEvent.mockResolvedValue({ id: "event-1" });
 
     const result = await dispatchReadyInstallationOrders({ now, shadowMode: true });
 
-    expect(result).toEqual({ dispatchedCount: 0, skippedCount: 0, failedCount: 0, simulatedCount: 1 });
-    // 배정 요청·알림은 만들지 않는다
-    expect(createAssignment).not.toHaveBeenCalled();
+    expect(result).toEqual({ dispatchedCount: 1, skippedCount: 0, failedCount: 0 });
+    // 평소처럼 승인 대기 배정을 만든다 — 승인 전이라 기사 알림은 없다
+    expect(createAssignment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          installerId: "installer-wide",
+          assignmentSource: "AUTO",
+          status: "WAITING_ADMIN_REVIEW",
+          installerTokenHash: null,
+        }),
+      }),
+    );
     expect(upsertNotification).not.toHaveBeenCalled();
+    expect(createIssue).not.toHaveBeenCalled();
     const run = createCandidateRun.mock.calls.at(-1)?.[0].data;
     expect(run.assignmentSource).toBe("SHADOW");
     expect(run.reasonCode).toBeNull();
@@ -1143,21 +1157,6 @@ describe("dispatchReadyInstallationOrders", () => {
       },
     });
     expect(run.candidates.create[0]).toMatchObject({ installerId: "installer-wide", rank: 1, isAutoRequestCandidate: true });
-    expect(createIssue).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        type: "SHADOW_DISPATCH_MANUAL",
-        title: "수동 배정 필요 (시범 기간)",
-        description: "시스템 추천: 광역기사 · 9.5km",
-        metadata: expect.objectContaining({ suggestedInstallerId: "installer-wide" }),
-      }),
-      select: { id: true },
-    });
-    expect(createStatusEvent).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        eventType: "SHADOW_DISPATCH_SIMULATED",
-        metadata: expect.objectContaining({ suggestedInstallerId: "installer-wide", distanceMeters: 9_500 }),
-      }),
-    });
   });
 
   it("reads the shadow mode switch from system settings when the caller does not pass it", async () => {
@@ -1187,16 +1186,20 @@ describe("dispatchReadyInstallationOrders", () => {
         active: true,
       },
     ]);
+    countAssignments.mockResolvedValue(0);
     createCandidateRun.mockResolvedValue({ id: "candidate-run-1" });
-    createIssue.mockResolvedValue({ id: "issue-1" });
+    createAssignment.mockResolvedValue({ id: "assignment-1" });
     findUniqueOrder.mockResolvedValue({ id: "order-1", status: "READY_FOR_CANDIDATE_SELECTION" });
+    findIssue.mockResolvedValue(null);
+    countIssues.mockResolvedValue(0);
+    updateOrder.mockResolvedValue({ id: "order-1", status: "WAITING_ADMIN_REVIEW" });
     createStatusEvent.mockResolvedValue({ id: "event-1" });
 
-    const result = await dispatchReadyInstallationOrders({ orderId: "order-1", limit: 1 });
+    await dispatchReadyInstallationOrders({ orderId: "order-1", limit: 1 });
 
     expect(isDispatchShadowModeEnabled).toHaveBeenCalled();
-    expect(result.simulatedCount).toBe(1);
-    expect(createAssignment).not.toHaveBeenCalled();
+    expect(createCandidateRun.mock.calls.at(-1)?.[0].data.assignmentSource).toBe("SHADOW");
+    expect(createAssignment.mock.calls.at(-1)?.[0].data.status).toBe("WAITING_ADMIN_REVIEW");
   });
 
   it("records an unparsable address candidate run when the install address is missing", async () => {

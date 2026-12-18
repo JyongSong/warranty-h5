@@ -15,11 +15,13 @@
 系统设置 `installation.dispatcher.shadowMode = true` 时，自动派单：
 1. 照常计算候选人（能力 → 地区 → 20km/10km 分档 → 区县精确匹配 → 本月派单数 → 最久没请求 → 距离）
 2. 把结果记录为 `assignmentSource = "SHADOW"` 的候选记录
-3. **不发送**分配请求，而是开一个 issue `SHADOW_DISPATCH_MANUAL`（「수동 배정 필요 (시범 기간)」），交给管理员
+3. **2026-12-18 起**：照常给推荐技师建一条分配，进「배정 승인 대기」（管理员批准前不发任何请求/短信）。
+   管理员批准 = 和推荐一致；不批准、直接分配给别人 = 不一致（记下原因）。
+   （2026-12-18 之前：不建分配，开 issue `SHADOW_DISPATCH_MANUAL`「수동 배정 필요 (시범 기간)」交给管理员手动分配）
 4. 管理员手动分配时会记下：系统推荐的是谁、是否一致、不一致的原因
 
 ## 1. `GET /api/internal/dispatch-shadow/snapshot`
-当前**等待管理员分配**的影子订单（11:00 / 16:00 汇报用）。按等待时间从久到近排序，最多 200 条。
+当前**等待管理员决定**的影子订单（11:00 / 16:00 汇报用）：包括没有分配、等管理员手动分配的单，以及推荐技师在「배정 승인 대기」等批准的单。按等待时间从久到近排序，最多 200 条。
 
 ```jsonc
 {
@@ -33,6 +35,8 @@
       "channel": "SELF",                // SELF | CJ | MANUAL …
       "status": "READY_FOR_CANDIDATE_SELECTION",
       "waiting_since": "…",             // 进入当前状态的时间
+      "waiting_for": "APPROVAL",        // APPROVAL = 推荐技师在 배정 승인 대기 等批准；MANUAL_ASSIGN = 没有分配，等管理员手动分配
+      "pending_installer_id": "…",      // waiting_for=APPROVAL 时等批准的技师，否则 null
       "install_address": "서울 강서구 … 101동 202호",   // 完整地址（用户已同意）。不要传给模型
       "install_date": "2026-12-05",     // 可能为 null（兜底订单没有交期）
       "items_memo": "설치비 (K100) x1",  // ERP 品目原文
@@ -89,10 +93,12 @@
       "install_address": "…",             // 完整地址。传给模型前要截到 시·군·구 + 동
       "install_date": "…", "items_memo": "…",
       "simulation": { /* 结构同 snapshot 的模拟结果字段 */ },
-      "human": {                          // 影子计算之后第一次（人工）分配。还没分配时为 null
+      "human": {                          // 影子计算之后第一次「人的决定」：批准系统分配，或直接分配。还没决定时为 null
+                                          // （系统建的、还没批准的分配不算人的决定）
         "assignment_id": "…",
         "assigned_at": "…",
         "assignment_source": "MANUAL_DIRECT",   // MANUAL_DIRECT | ADMIN_RETRY（管理员按「再找候选人」）| AUTO
+        "decision": "ASSIGNED",                 // APPROVED_SUGGESTION = 批准了系统建的分配；ASSIGNED = 管理员直接分配
         "installer_id": "…", "installer_name": "…", "installer_branch": "…",
         "matched_suggestion": false,      // 系统没有推荐时为 null
         "candidate_rank": 2,              // 人工选的技师在这次影子计算「全部候选」里的名次(1起)；不在候选名单里为 null
@@ -101,6 +107,7 @@
         "manual_note": "고객이 이 기사 원함",   // 管理员填的备注
         "attempt_status": "INSTALLER_ACCEPTED"
       },
+      "pending_approval_installer_id": null,   // human 为 null 且系统分配还在 배정 승인 대기 时，等批准的技师
       "final": {
         "order_status": "INSTALLER_ASSIGNED",
         "installer_id": "…", "installer_name": "…",   // 当前负责的技师

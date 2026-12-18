@@ -23,10 +23,7 @@ import { getSmsLinkBaseUrl } from "@/lib/installation/notifications/sms-link-bas
 import { shouldRouteToPartner } from "@/lib/installation/partner/routing";
 import { rankInstallersByDistance } from "@/lib/installation/installer/distance-ranking";
 import { preferAppInstallers } from "@/lib/installation/installer/app-priority";
-import {
-  SHADOW_DISPATCH_ISSUE_TYPE,
-  isDispatchShadowModeEnabled,
-} from "@/lib/installation/installer/shadow-mode";
+import { isDispatchShadowModeEnabled } from "@/lib/installation/installer/shadow-mode";
 import {
   decryptNullablePii,
   encryptNullablePii,
@@ -134,8 +131,6 @@ export type DispatchReadyInstallationOrdersResult = {
   dispatchedCount: number;
   skippedCount: number;
   failedCount: number;
-  /** 시범 모드에서 후보만 기록하고 관리자에게 넘긴 건수 */
-  simulatedCount?: number;
 };
 
 export async function dispatchReadyInstallationOrders({
@@ -207,8 +202,8 @@ export async function dispatchReadyInstallationOrders({
   let dispatchedCount = 0;
   let skippedCount = 0;
   let failedCount = 0;
-  let simulatedCount = 0;
-  // 시범 모드: 후보 계산·기록은 그대로 하고 배정 요청만 보내지 않는다. 기록 출처는 SHADOW.
+  // 시범 모드: 배정은 평소처럼 「배정 승인 대기」로 올린다(승인 전에는 기사에게 아무것도 안 간다).
+  // 다른 점은 후보 기록 출처를 SHADOW 로 남겨 시범 비교(승인=추천 일치, 다른 기사로 배정=불일치)에 쓰는 것뿐.
   const shadow = orders.length > 0 ? (shadowMode ?? (await isDispatchShadowModeEnabled())) : false;
   const runSource = shadow ? "SHADOW" : "AUTO";
   for (const order of orders as ReadyOrder[]) {
@@ -332,24 +327,6 @@ export async function dispatchReadyInstallationOrders({
       continue;
     }
 
-    if (shadow) {
-      await markShadowDispatch(order.id, customerRequest.id, candidate, now, {
-        customerRequestId: customerRequest.id,
-        assignmentSource: "SHADOW",
-        reasonCode: null,
-        requiredCapabilities,
-        requiredAqaraAppCapability,
-        installAddress,
-        installDate: customerRequest.installDate,
-        candidates,
-        selectedInstallerId: candidate.businessNumber,
-        selectionMode: selection.mode,
-        excludedCount: selection.excludedCount,
-      });
-      simulatedCount += 1;
-      continue;
-    }
-
     const result = await createWaitingInstallerResponseAssignment(order.id, customerRequest.id, candidate, {
       now,
       baseUrl,
@@ -397,7 +374,7 @@ export async function dispatchReadyInstallationOrders({
     }
   }
 
-  return { dispatchedCount, skippedCount, failedCount, ...(shadow ? { simulatedCount } : {}) };
+  return { dispatchedCount, skippedCount, failedCount };
 }
 
 export async function retryInstallationOrderAssignmentByAdmin(
@@ -756,65 +733,6 @@ async function markAdminRetryNoCandidateFound(
  * 예외를 열어 두므로(hasOpenIssue) 다음 cron 이 같은 주문을 다시 계산하지 않는다.
  * 관리자가 배정하면 상태 전환 때 이 예외가 자동으로 닫힌다(status.ts).
  */
-async function markShadowDispatch(
-  orderId: string,
-  customerRequestId: string,
-  candidate: DispatchCandidate,
-  now: Date,
-  candidateRun: CandidateRunInput,
-) {
-  const distanceText =
-    typeof candidate.distanceMeters === "number"
-      ? `${(candidate.distanceMeters / 1000).toFixed(1)}km${candidate.distanceSource === "STRAIGHT" ? "(직선)" : ""}`
-      : null;
-  const suggestionText = [candidate.personName ?? candidate.branchName, distanceText].filter(Boolean).join(" · ");
-  await prisma.$transaction(async (tx) => {
-    const order = await tx.installationOrder.findUnique({
-      where: { id: orderId },
-      select: { status: true },
-    });
-    const currentStatus = order?.status ?? INSTALLATION_ORDER_STATUSES.READY_FOR_CANDIDATE_SELECTION;
-
-    await recordCandidateRun(tx as never, orderId, now, candidateRun);
-
-    const issue = await createInstallationIssue(
-      {
-        installationOrderId: orderId,
-        type: SHADOW_DISPATCH_ISSUE_TYPE,
-        title: "수동 배정 필요 (시범 기간)",
-        description: `시스템 추천: ${suggestionText}`,
-        metadata: {
-          customerRequestId,
-          suggestedInstallerId: candidate.businessNumber,
-          selectionMode: candidateRun.selectionMode ?? null,
-        },
-        now,
-      },
-      tx as never,
-    );
-
-    await tx.installationOrderStatusEvent.create({
-      data: {
-        installationOrderId: orderId,
-        fromStatus: currentStatus,
-        toStatus: currentStatus,
-        eventType: "SHADOW_DISPATCH_SIMULATED",
-        actorType: "SYSTEM",
-        actorId: null,
-        reason: `시범 기간이라 배정 요청을 보내지 않았습니다. 시스템 추천: ${suggestionText}`,
-        metadata: {
-          customerRequestId,
-          issueId: issue.id,
-          suggestedInstallerId: candidate.businessNumber,
-          distanceMeters: candidate.distanceMeters ?? null,
-          matchTier: candidate.matchTier,
-        },
-        createdAt: now,
-      },
-    });
-  });
-}
-
 async function markNoCandidateFound(
   orderId: string,
   customerRequestId: string | null,
