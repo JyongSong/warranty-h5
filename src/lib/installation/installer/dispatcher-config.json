@@ -5,7 +5,7 @@
   },
   "shadowMode": {
     "key": "installation.dispatcher.shadowMode",
-    "description": "자동 배정 시범(그림자) 모드. true 면 기사 후보만 계산·기록하고 배정 요청은 보내지 않는다 — 관리자가 직접 배정한다"
+    "description": "자동 배정 시범(그림자) 모드. true 면 자동 배정이 평소처럼 「배정 승인 대기」로 올라가고 후보 기록을 시범 비교용(SHADOW)으로 남긴다 — 승인=추천 일치, 다른 기사로 배정=불일치"
   },
   "appFirstExemptPhones": {
     "key": "installation.dispatcher.appFirstExemptPhones",

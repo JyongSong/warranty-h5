@@ -19,5 +19,5 @@ export function normalizeShadowMismatchReason(value: unknown): ShadowMismatchRea
     : null;
 }
 
-/** 시범 모드가 관리자에게 넘긴 주문에 여는 예외 유형 */
+/** 시범 모드가 관리자에게 넘긴 주문에 열던 예외 유형 (2026-12-18 이후 새로 열지 않음 — 남은 건은 배정하면 닫힌다) */
 export const SHADOW_DISPATCH_ISSUE_TYPE = "SHADOW_DISPATCH_MANUAL";

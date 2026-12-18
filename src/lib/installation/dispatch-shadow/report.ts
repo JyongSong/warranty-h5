@@ -14,6 +14,11 @@ import {
  * - comparison: 기간 안에 시범 계산된 주문별 「시스템 추천 vs 관리자 배정 vs 최종 기사」 (주간 분석용)
  *
  * 둘 다 assignmentSource "SHADOW" 후보 기록(installation_installer_candidate_runs)을 기준으로 한다.
+ *
+ * 2026-12-18 부터 시범 모드에서도 자동 배정이 추천 기사로 「배정 승인 대기」 배정을 만든다.
+ * 그 배정은 시스템이 만든 것이라 사람의 결정이 아니다 — 관리자가 승인해야 「추천 일치」,
+ * 승인 없이 다른 기사로 직접 배정하면 그 직접 배정이 사람의 결정(불일치)이다.
+ * 그 전 기록은 배정 없이 「수동 배정 필요」로 넘겼으므로 첫 배정이 곧 사람의 결정이다.
  * 인증은 DISPATCH_SHADOW_API_KEY (REPORT_API_KEY 와 따로 둔다 — 받는 쪽과 노출 범위가 다르다).
  */
 
@@ -128,14 +133,25 @@ function orderNumberOf(source: { orderNumbers: string | null; externalOrderNo: s
   return source.channel === "SELF" ? source.orderNumbers : source.externalOrderNo ?? source.orderNumbers;
 }
 
-/** 지금 관리자 배정을 기다리는 시범 주문. 오래 기다린 순. */
+/** 시스템이 만든 배정(자동·후보 다시 찾기)으로, 관리자 승인 전이면 아직 사람의 결정이 아니다. */
+export function isSystemProposedAttempt(attempt: { assignmentSource: string; approvedByAdminId: string | null }) {
+  return ["AUTO", "ADMIN_RETRY"].includes(attempt.assignmentSource) && !attempt.approvedByAdminId;
+}
+
+/**
+ * 지금 관리자 결정을 기다리는 시범 주문. 오래 기다린 순.
+ * - 배정 없이 예외로 넘어온 주문 (추천 기사 없음, 예전 「수동 배정 필요」)
+ * - 추천 기사로 「배정 승인 대기」에 올라온 주문
+ */
 export async function fetchDispatchShadowSnapshot(now = new Date()) {
   const orders = await prisma.installationOrder.findMany({
     where: {
       status: { in: ["READY_FOR_CANDIDATE_SELECTION", "WAITING_ADMIN_REVIEW"] },
-      activeAssignmentId: null,
-      hasOpenIssue: true,
       candidateRuns: { some: { assignmentSource: "SHADOW" } },
+      OR: [
+        { activeAssignmentId: null, hasOpenIssue: true },
+        { status: "WAITING_ADMIN_REVIEW", activeAssignment: { status: "WAITING_ADMIN_REVIEW" } },
+      ],
     },
     orderBy: { statusChangedAt: "asc" },
     take: 200,
@@ -144,6 +160,7 @@ export async function fetchDispatchShadowSnapshot(now = new Date()) {
       status: true,
       statusChangedAt: true,
       source: { select: { orderNumbers: true, externalOrderNo: true, channel: true, memo: true } },
+      activeAssignment: { select: { installerId: true, status: true } },
       activeCustomerRequest: {
         select: { installAddressEncrypted: true, installDate: true },
       },
@@ -172,6 +189,10 @@ export async function fetchDispatchShadowSnapshot(now = new Date()) {
         channel: order.source?.channel ?? null,
         status: order.status,
         waiting_since: order.statusChangedAt.toISOString(),
+        // APPROVAL = 추천 기사로 배정 승인 대기 중, MANUAL_ASSIGN = 배정 없이 관리자 직접 배정 대기
+        waiting_for: order.activeAssignment?.status === "WAITING_ADMIN_REVIEW" ? "APPROVAL" : "MANUAL_ASSIGN",
+        pending_installer_id:
+          order.activeAssignment?.status === "WAITING_ADMIN_REVIEW" ? order.activeAssignment.installerId : null,
         install_address: address,
         install_date: order.activeCustomerRequest?.installDate ?? input.installDate ?? null,
         items_memo: order.source?.memo ?? null,
@@ -260,6 +281,7 @@ export async function fetchDispatchShadowComparison({ from, to }: ComparisonRang
         assignmentSource: true,
         status: true,
         selectionSnapshot: true,
+        approvedByAdminId: true,
         createdAt: true,
         acceptedAt: true,
       },
@@ -275,7 +297,9 @@ export async function fetchDispatchShadowComparison({ from, to }: ComparisonRang
     const after = attempts.filter(
       (attempt) => attempt.installationOrderId === orderId && attempt.createdAt >= run.createdAt,
     );
-    const human = after[0] ?? null;
+    // 승인 전 시스템 배정은 건너뛴다 — 승인했거나 다른 기사로 직접 배정한 첫 배정이 사람의 결정.
+    const human = after.find((attempt) => !isSystemProposedAttempt(attempt)) ?? null;
+    const pendingProposal = human ? null : after.find(isSystemProposedAttempt) ?? null;
     const snapshot = (human?.selectionSnapshot ?? {}) as { shadow?: ShadowComparisonSnapshot; manualReason?: string | null };
     const suggestedId = simulation.suggested?.installer_id ?? null;
     const mismatchReason = normalizeShadowMismatchReason(snapshot.shadow?.mismatchReason);
@@ -293,6 +317,8 @@ export async function fetchDispatchShadowComparison({ from, to }: ComparisonRang
             assignment_id: human.id,
             assigned_at: human.createdAt.toISOString(),
             assignment_source: human.assignmentSource,
+            // APPROVED_SUGGESTION = 시스템 배정을 승인, ASSIGNED = 관리자가 직접 배정
+            decision: human.approvedByAdminId ? "APPROVED_SUGGESTION" : "ASSIGNED",
             installer_id: human.installerId,
             installer_name: human.installer.name,
             installer_branch: human.installer.branch,
@@ -306,6 +332,8 @@ export async function fetchDispatchShadowComparison({ from, to }: ComparisonRang
             attempt_status: human.status,
           }
         : null,
+      // 시스템 배정이 아직 승인 대기 중이면 그 기사 (사람의 결정 전)
+      pending_approval_installer_id: pendingProposal?.status === "WAITING_ADMIN_REVIEW" ? pendingProposal.installerId : null,
       final: {
         order_status: order?.status ?? null,
         installer_id: order?.currentInstallerId ?? null,
